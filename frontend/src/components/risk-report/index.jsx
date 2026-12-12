@@ -96,20 +96,20 @@ export default function RiskReportPage() {
       }
 
       const { features, assumed } = buildAssessFeatures(context)
-      const loanApplicationId = isUuid(context.applicationId)
-        ? context.applicationId
-        : crypto.randomUUID()
+      // Only store an assessment against a real M3 application; a made-up id would leave an
+      // assessment that can never be linked to the loan's outcome.
+      const loanApplicationId = isUuid(context.applicationId) ? context.applicationId : null
 
       try {
         let api
-        try {
-          api = await assessRisk({
-            features,
-            persist: true,
-            loanApplicationId,
-          })
-        } catch {
-          // Score still works without DB persist (e.g. demo UUID / DB hiccup).
+        if (loanApplicationId) {
+          try {
+            api = await assessRisk({ features, persist: true, loanApplicationId })
+          } catch {
+            // Score still works without DB persist (unknown application / DB hiccup).
+            api = await assessRisk({ features, persist: false })
+          }
+        } else {
           api = await assessRisk({ features, persist: false })
         }
         if (cancelled) return
@@ -280,6 +280,7 @@ export default function RiskReportPage() {
         <OfficerDecisionPanel
           report={report}
           trustStatus={trust.status}
+          explanationStyleId={styleId}
           decision={decision}
           onDecisionChange={setDecision}
           reasoning={reasoning}

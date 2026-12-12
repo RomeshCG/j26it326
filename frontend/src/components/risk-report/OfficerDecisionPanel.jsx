@@ -37,6 +37,7 @@ function toApiDecision(officerDecision, apiRecommendation) {
 export default function OfficerDecisionPanel({
   report,
   trustStatus,
+  explanationStyleId,
   decision,
   onDecisionChange,
   reasoning,
@@ -90,7 +91,8 @@ export default function OfficerDecisionPanel({
           assessmentId: report.assessmentId,
           decision: apiDecision,
           reasoning: reasoning.trim(),
-          explanationMode: trustStatus || undefined,
+          // The style shown, marked as chosen by hand: it is not yet derived from reliance history.
+          explanationMode: explanationStyleId ? `manual:${explanationStyleId}` : undefined,
         })
         setRecordId(api.decisionId || localRecord.id)
         setSavedViaApi(true)

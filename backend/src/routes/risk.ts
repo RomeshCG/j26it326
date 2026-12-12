@@ -85,6 +85,16 @@ export async function assessHandler(req: Request, res: Response): Promise<void> 
 
     try {
       const prisma = req.tenantPrisma!
+      // loan_application_id is a soft reference, so check it here: an assessment stored against an
+      // id that does not exist can never be joined to its outcome and would pollute the study data.
+      const application = await prisma.loanApplication.findUnique({
+        where: { id: loanApplicationId },
+        select: { id: true },
+      })
+      if (!application) {
+        res.status(404).json({ error: "Loan application not found" })
+        return
+      }
       const created = await prisma.riskAssessment.create({
         data: {
           loanApplicationId,

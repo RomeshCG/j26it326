@@ -14,11 +14,17 @@ const MODEL_OUT = {
   unseen_categories: [],
 }
 
-function call(body: unknown, opts: { create?: (a: any) => Promise<{ id: string }> } = {}) {
+function call(
+  body: unknown,
+  opts: { create?: (a: any) => Promise<{ id: string }>; appExists?: boolean } = {},
+) {
   const req: any = {
     body,
     user: { userId: "u1", role: "loan_officer", institutionId: "i1" },
-    tenantPrisma: { riskAssessment: { create: opts.create ?? (async () => ({ id: "a1" })) } },
+    tenantPrisma: {
+      loanApplication: { findUnique: async () => (opts.appExists === false ? null : { id: "app" }) },
+      riskAssessment: { create: opts.create ?? (async () => ({ id: "a1" })) },
+    },
   }
   let status = 200, json: any
   const res: any = { status(c: number) { status = c; return res }, json(j: unknown) { json = j; return res } }
@@ -74,6 +80,17 @@ test("persist returns assessmentId; DB error gives generic 500", async () => {
     { create: async () => { throw new Error("secret db detail") } })
   assert.equal(bad.status, 500)
   assert.ok(!JSON.stringify(bad.json).includes("secret"))
+})
+
+test("persist refuses an application id that does not exist (no orphan assessments)", async () => {
+  mockModel(true)
+  let created = false
+  const r = await call(
+    { features: FEATURES, persist: true, loanApplicationId: "6f1c5c0e-1f0a-4b7e-9d53-2a3d3c9e7b11" },
+    { appExists: false, create: async () => { created = true; return { id: "a1" } } },
+  )
+  assert.equal(r.status, 404)
+  assert.equal(created, false)
 })
 
 const AID = "6f1c5c0e-1f0a-4b7e-9d53-2a3d3c9e7b11"
