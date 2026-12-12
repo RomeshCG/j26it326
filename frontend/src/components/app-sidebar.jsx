@@ -161,6 +161,11 @@ const LOAN_OFFICER_NAV = [
     url: "/loan-officer/trust-profile",
     icon: <ShieldCheckIcon />,
   },
+  {
+    title: "Reliance study",
+    url: "/research/reliance-study",
+    icon: <FlaskConicalIcon />,
+  },
 ]
 
 export function AppSidebar({ ...props }) {
