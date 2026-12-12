@@ -3,6 +3,7 @@
 Run from ml/:  python m1_credit_risk/tests/test_overdue.py   (or pytest)
 """
 
+import json
 import sys
 from pathlib import Path
 
@@ -72,6 +73,25 @@ def test_threshold_report_on_fake_data():
     cm = r["confusion_matrix"]
     assert cm["tn"] + cm["fp"] + cm["fn"] + cm["tp"] == len(df)
     assert len(r["threshold_per_fold"]) == 5 and 0 < r["deploy_threshold"] < 1
+
+
+def test_case_bank_mix_and_no_duplicates():
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from build_case_bank import build
+    rng = np.random.default_rng(1)
+    df = fake(3000)
+    # a learnable signal with some noise, so there are confident cases the model gets wrong
+    df["age"] = np.where((df["branch"] == "A") ^ (rng.random(len(df)) < 0.1), 5.0, 0.0)
+    df = add_overdue_label(df)
+    df["contract_amount"] = rng.integers(20, 400, len(df)) * 500.0  # enough distinct terms
+    df["center"] = np.arange(len(df)) % 50
+    df = add_v2_features(df)
+    cases = build(df, per_rec=4, wrong_per_rec=1)
+    assert len(cases) == 8 and sum(not c["ai_correct"] for c in cases) == 2
+    assert len({json.dumps(c["features"], sort_keys=True) for c in cases}) == 8
+    for c in cases:
+        right = (c["recommendation"] == "approve") != c["actual_overdue"]
+        assert c["ai_correct"] == right
 
 
 if __name__ == "__main__":

@@ -77,6 +77,15 @@ def canonical(field: str, value) -> str | None:
     return m.get("code:" + code) if code else None
 
 
+def field_contributions(pre, shap_row: np.ndarray) -> list[tuple[str, float]]:
+    """SHAP is additive, so one-hot columns can be summed back to their original field
+    (e.g. branch_Kandy + branch_Pussellawa + ... -> "branch")."""
+    cats = pre.named_transformers_["cat"].categories_
+    sizes = [1] * len(V2_NUMERIC) + [len(c) for c in cats]
+    bounds = np.cumsum([0] + sizes)
+    return [(f, float(shap_row[bounds[i]:bounds[i + 1]].sum())) for i, f in enumerate(V2_NUMERIC + V2_CATEGORICAL)]
+
+
 def score(features: dict, top_n: int = 8) -> dict:
     missing = [c for c in RAW_INPUTS if features.get(c) is None]
     if missing:
@@ -106,13 +115,7 @@ def score(features: dict, top_n: int = 8) -> dict:
     prob = float(1 / (1 + np.exp(-margin)))
     values = weights @ np.asarray(explainer.shap_values(x)).reshape(len(rows), -1)
 
-    # SHAP is additive, so one-hot columns can be summed back to their original field
-    # (e.g. branch_Kandy + branch_Pussellawa + ... -> "branch").
-    cats = pre.named_transformers_["cat"].categories_
-    sizes = [1] * len(V2_NUMERIC) + [len(c) for c in cats]
-    fields = V2_NUMERIC + V2_CATEGORICAL
-    bounds = np.cumsum([0] + sizes)
-    per_field = [(f, float(values[bounds[i]:bounds[i + 1]].sum())) for i, f in enumerate(fields)]
+    per_field = field_contributions(pre, values)
     row_vals = base.iloc[0]
     top = sorted(per_field, key=lambda t: abs(t[1]), reverse=True)[:top_n]
 
