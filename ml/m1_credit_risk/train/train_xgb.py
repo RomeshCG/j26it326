@@ -20,7 +20,11 @@ import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.dummy import DummyClassifier
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score
+from sklearn.calibration import calibration_curve
+from sklearn.metrics import (
+    accuracy_score, average_precision_score, brier_score_loss, confusion_matrix, f1_score,
+    precision_score, recall_score, roc_auc_score,
+)
 from sklearn.model_selection import GroupKFold
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
@@ -88,6 +92,45 @@ def cross_validate(x: pd.DataFrame, y: pd.Series, groups: pd.Series, kind: str) 
     }
 
 
+def best_f1_threshold(y: np.ndarray, p: np.ndarray) -> float:
+    grid = np.round(np.arange(0.05, 0.951, 0.01), 2)
+    return float(grid[np.argmax([f1_score(y, p >= t, zero_division=0) for t in grid])])
+
+
+def threshold_report(x: pd.DataFrame, y: pd.Series, groups: pd.Series, kind: str) -> dict:
+    """Classification metrics at a threshold the test centres never influence.
+
+    In each outer fold the threshold is picked (max F1) on inner out-of-fold predictions of the
+    training centres only, then applied to the held-out centres. The deployable threshold is
+    the max-F1 point of the pooled out-of-fold predictions.
+    """
+    y_arr = y.to_numpy()
+    oof = np.zeros(len(y_arr))
+    pred = np.zeros(len(y_arr), dtype=int)
+    fold_thresholds = []
+    for tr, te in GroupKFold(5).split(x, y, groups):
+        inner = np.zeros(len(tr))
+        for itr, ite in GroupKFold(3).split(x.iloc[tr], y.iloc[tr], groups.iloc[tr]):
+            fit = build_pipeline(kind).fit(x.iloc[tr].iloc[itr], y.iloc[tr].iloc[itr])
+            inner[ite] = fit.predict_proba(x.iloc[tr].iloc[ite])[:, 1]
+        t = best_f1_threshold(y_arr[tr], inner)
+        fold_thresholds.append(t)
+        oof[te] = build_pipeline(kind).fit(x.iloc[tr], y.iloc[tr]).predict_proba(x.iloc[te])[:, 1]
+        pred[te] = oof[te] >= t
+    tn, fp, fn, tp = confusion_matrix(y_arr, pred).ravel()
+    frac_pos, mean_pred = calibration_curve(y_arr, oof, n_bins=10, strategy="quantile")
+    return {
+        "threshold_per_fold": fold_thresholds,
+        "deploy_threshold": best_f1_threshold(y_arr, oof),
+        "accuracy": float(accuracy_score(y_arr, pred)),
+        "precision": float(precision_score(y_arr, pred, zero_division=0)),
+        "recall": float(recall_score(y_arr, pred, zero_division=0)),
+        "f1": float(f1_score(y_arr, pred, zero_division=0)),
+        "confusion_matrix": {"tn": int(tn), "fp": int(fp), "fn": int(fn), "tp": int(tp)},
+        "calibration": {"mean_predicted": mean_pred.round(4).tolist(), "fraction_positive": frac_pos.round(4).tolist()},
+    }
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", type=Path, default=DATA_DEFAULT)
@@ -109,6 +152,11 @@ def main() -> None:
         "baseline_prior": cross_validate(x, y, groups, "dummy"),
         "logistic_regression": cross_validate(x, y, groups, "lr"),
         "xgboost": cross_validate(x, y, groups, "xgb"),
+        "classification": {
+            "method": "threshold = max F1 on inner GroupKFold(3) of training centres, applied to held-out centres",
+            "logistic_regression": threshold_report(x, y, groups, "lr"),
+            "xgboost": threshold_report(x, y, groups, "xgb"),
+        },
         "data": str(args.data),
     }
     final = build_pipeline("xgb").fit(x, y)
