@@ -39,7 +39,7 @@ import PAndLReport from "@/components/c2/PAndLReport"
 import SocialPerformance from "@/components/c2/SocialPerformance"
 import RiskReportPage from "@/components/risk-report"
 import TrustProfilePage from "@/components/trust-profile"
-import AbExperimentPage from "@/components/ab-experiment"
+import RelianceStudyPage from "@/components/reliance-study"
 import AgentPanel from "@/components/c4/AgentPanel"
 import BorrowerManagementPage from "@/components/borrower-management/page"
 import { useStore } from "@/store"
@@ -314,8 +314,8 @@ function App() {
               element={<TrustProfilePage />}
             />
             <Route
-              path="/research/ab-experiment"
-              element={<AbExperimentPage />}
+              path="/research/reliance-study"
+              element={<RelianceStudyPage />}
             />
           </Route>
         </Routes>

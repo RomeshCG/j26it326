@@ -11,7 +11,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 
-import { classificationMeta, formatLkr } from "./mock-data"
+import { classificationMeta, formatLkr } from "./report-helpers"
 
 async function copyText(text) {
   try {

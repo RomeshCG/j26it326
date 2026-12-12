@@ -4,8 +4,6 @@
  * becomes seriously overdue (arrears age > 1 period in the partner PAR snapshot).
  */
 
-import { RISK_REPORT, buildRiskReport } from "./mock-data"
-
 const FEATURE_LABELS = {
   branch: "Branch",
   product: "Loan product",
@@ -56,15 +54,9 @@ export function buildAssessFeatures(state = {}) {
     return fallback
   }
 
-  // Prefer explicit application terms. Avoid the mock 150k default when a real amount exists —
-  // that fallback made every risk report look the same.
-  const amount = Number(
-    pick(
-      "contract_amount",
-      state.loanAmount ?? given.contract_amount,
-      RISK_REPORT.loanAmount
-    )
-  )
+  // The loan amount is never assumed: without it there is nothing to score (contract_amount = null).
+  const rawAmount = Number(state.loanAmount ?? given.contract_amount)
+  const amount = Number.isFinite(rawAmount) && rawAmount > 0 ? rawAmount : null
 
   const tenure = Number(pick("tenure", given.tenure, DEMO_DEFAULTS.tenure))
   const interest = Number(
@@ -108,24 +100,19 @@ export function mapAssessResponseToReport(api, state = {}, assumed = [], scoredF
     scoredFeatures?.contract_amount ?? state.loanAmount ?? state.features?.contract_amount
   )
 
-  const base = buildRiskReport({
-    ...state,
-    loanAmount: Number.isFinite(scoredAmount) && scoredAmount > 0 ? scoredAmount : state.loanAmount,
-    riskScore: Math.round(100 - riskPct),
-  })
-
   return {
-    ...base,
-    loanAmount:
-      Number.isFinite(scoredAmount) && scoredAmount > 0 ? scoredAmount : base.loanAmount,
+    applicant: state.applicant,
+    applicationId: state.applicationId ?? null,
+    product: state.product ?? null,
+    features: state.features ?? null,
+    loanAmount: Number.isFinite(scoredAmount) && scoredAmount > 0 ? scoredAmount : null,
     riskScore: Math.round(100 - riskPct),
     defaultProbability: Math.round(riskPct),
     classification,
-    keyFactors: keyFactors.length ? keyFactors : RISK_REPORT.keyFactors,
-    shapContributors: shapContributors.length ? shapContributors : RISK_REPORT.shapContributors,
+    keyFactors,
+    shapContributors,
     recommendation: api.recommendation || null,
     reliability: api.reliability || null,
-    confidence: null, // the model gives no calibrated confidence; reliability is shown instead
     modelVersion: api.model_version || null,
     assessmentId: api.assessmentId || null,
     assumedFields: assumed,

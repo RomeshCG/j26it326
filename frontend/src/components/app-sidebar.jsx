@@ -110,8 +110,8 @@ const WORKSPACE_NAV = [
     mockAuthOnly: true,
   },
   {
-    title: "A/B Experiment",
-    url: "/research/ab-experiment",
+    title: "Reliance Study",
+    url: "/research/reliance-study",
     icon: <FlaskConicalIcon />,
     roles: ["all"],
   },

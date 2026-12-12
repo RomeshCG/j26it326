@@ -1,4 +1,4 @@
-import { classificationMeta } from "@/components/risk-report/mock-data"
+import { classificationMeta } from "@/components/risk-report/report-helpers"
 
 export function buildDisbursementApplication(report, linkedApplication) {
   const form = linkedApplication?.form ?? {}

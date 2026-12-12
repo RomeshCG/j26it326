@@ -1,23 +1,15 @@
-import { STATUS_META, TRUST_PROFILE } from "@/components/trust-profile/mock-data"
+import { STATUS_META, getExplanationStyle } from "./officer-profile-style"
 
-import {
-  getExplanationStyle,
-  getTrustStatusFromStyle,
-} from "./officer-profile-style"
-
-export function getOfficerTrustSnapshot(styleId) {
-  const status = getTrustStatusFromStyle(styleId)
-  const statusMeta = STATUS_META[status]
-  const profile = TRUST_PROFILE
-
+/** @param profile GET /api/risk/officer-profile response, or null while loading / unavailable */
+export function getOfficerTrustSnapshot(profile) {
+  const status = profile?.status ?? "INSUFFICIENT-DATA"
   return {
-    historicalDecisions: profile.historicalDecisions ?? profile.totalDecisions,
-    aiFollowRate: profile.aiFollowRate ?? 100 - profile.underRelianceRate,
     status,
-    statusLabel: statusMeta.label,
-    statusClassName: statusMeta.className,
-    overRelianceRate: profile.overRelianceRate,
-    explanationStyle: getExplanationStyle(styleId),
+    statusLabel: STATUS_META[status].label,
+    statusClassName: STATUS_META[status].className,
+    answered: profile?.answered ?? 0,
+    total: profile?.total ?? 0,
+    explanationStyle: getExplanationStyle(profile?.explanationStyle ?? "balanced"),
   }
 }
 

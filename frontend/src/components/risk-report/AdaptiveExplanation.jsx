@@ -1,4 +1,3 @@
-import { useState } from "react"
 import { AlertTriangle, Check, Eye } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
@@ -11,12 +10,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 
-import { getAdaptiveExplanation, getOfficerTrustSnapshot } from "./adaptive-explanation"
-import ExplanationStyleSelector from "./ExplanationStyleSelector"
-import {
-  getExplanationStyleId,
-  setExplanationStyleId,
-} from "./officer-profile-style"
+import { getAdaptiveExplanation } from "./adaptive-explanation"
 
 function renderLead(text) {
   const parts = text.split(/(\*\*[^*]+\*\*)/g)
@@ -34,33 +28,16 @@ function renderLead(text) {
 
 export default function AdaptiveExplanation({
   report,
+  trust,
   onViewEvidence,
   onAcceptRecommendation,
   onOverride,
   activeAction,
-  showStyleSelector = true,
-  styleId: controlledStyleId,
-  onStyleChange,
 }) {
-  const [internalStyleId, setInternalStyleId] = useState(() => getExplanationStyleId())
-  const styleId = controlledStyleId ?? internalStyleId
-  const trust = getOfficerTrustSnapshot(styleId)
   const explanation = getAdaptiveExplanation(report, trust)
-
-  function handleStyleChange(nextStyleId) {
-    setExplanationStyleId(nextStyleId)
-    onStyleChange?.(nextStyleId)
-    if (controlledStyleId == null) {
-      setInternalStyleId(nextStyleId)
-    }
-  }
 
   return (
     <div className="space-y-4">
-      {showStyleSelector ? (
-        <ExplanationStyleSelector styleId={styleId} onStyleChange={handleStyleChange} />
-      ) : null}
-
       <Card className="rounded-xl border bg-card shadow-sm">
         <CardHeader className="border-b border-border/50 pb-4">
           <CardTitle className="text-base font-semibold">Officer trust profile</CardTitle>
@@ -71,23 +48,21 @@ export default function AdaptiveExplanation({
         <CardContent className="grid gap-4 pt-5 sm:grid-cols-3">
           <div className="rounded-lg border bg-muted/30 p-4">
             <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Historical decisions
+              Study cases answered
             </p>
             <p className="mt-1 text-2xl font-semibold tabular-nums">
-              {trust.historicalDecisions}
+              {trust.answered} / {trust.total}
             </p>
           </div>
           <div className="rounded-lg border bg-muted/30 p-4">
             <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Recommendations followed
+              Explanation style
             </p>
-            <p className="mt-1 text-2xl font-semibold tabular-nums">
-              {trust.aiFollowRate}%
-            </p>
+            <p className="mt-1 text-2xl font-semibold">{trust.explanationStyle.label}</p>
           </div>
           <div className="rounded-lg border bg-muted/30 p-4">
             <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              Over-reliance tendency
+              Reliance status
             </p>
             <div className="mt-2 flex items-center gap-2">
               <Badge className={trust.statusClassName}>{trust.statusLabel}</Badge>
@@ -108,7 +83,7 @@ export default function AdaptiveExplanation({
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <CardDescription className="text-xs uppercase tracking-wide">
-                Personalised explanation · {report.officerName}
+                Personalised explanation
               </CardDescription>
               <CardTitle className="mt-1 flex items-center gap-2 text-base font-semibold">
                 {explanation.mode === "caution" ? (
@@ -186,5 +161,3 @@ export default function AdaptiveExplanation({
   )
 }
 
-export { getOfficerTrustSnapshot } from "./adaptive-explanation"
-export { getExplanationStyleId } from "./officer-profile-style"

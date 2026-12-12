@@ -1,9 +1,10 @@
-const STORAGE_KEY = "mf_officer_explanation_style"
+// Explanation styles and reliance statuses. The style an officer sees is chosen by the backend
+// from their reliance-study answers (GET /api/risk/officer-profile), never picked by hand.
 
 export const EXPLANATION_STYLES = [
   {
     id: "high-reliance",
-    label: "High AI reliance",
+    label: "Caution",
     status: "OVER-RELIANT",
     description: "Emphasises uncertainty and independent verification",
   },
@@ -15,33 +16,31 @@ export const EXPLANATION_STYLES = [
   },
   {
     id: "low-reliance",
-    label: "Low AI reliance",
+    label: "Evidence",
     status: "UNDER-RELIANT",
     description: "Highlights strongest supporting evidence",
   },
 ]
 
-export function getExplanationStyleId() {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY)
-    if (stored && EXPLANATION_STYLES.some((style) => style.id === stored)) {
-      return stored
-    }
-  } catch {
-    // ignore
-  }
-  return "high-reliance"
+export const STATUS_META = {
+  "OVER-RELIANT": {
+    label: "Over-reliant",
+    className: "border-transparent bg-orange-500/15 text-orange-700 dark:text-orange-300",
+  },
+  "UNDER-RELIANT": {
+    label: "Under-reliant",
+    className: "border-transparent bg-sky-500/15 text-sky-700 dark:text-sky-300",
+  },
+  "WELL-CALIBRATED": {
+    label: "Well calibrated",
+    className: "border-transparent bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+  },
+  "INSUFFICIENT-DATA": {
+    label: "Not enough study answers",
+    className: "border-transparent bg-muted text-muted-foreground",
+  },
 }
 
-export function setExplanationStyleId(styleId) {
-  if (!EXPLANATION_STYLES.some((style) => style.id === styleId)) return
-  localStorage.setItem(STORAGE_KEY, styleId)
-}
-
-export function getExplanationStyle(styleId = getExplanationStyleId()) {
-  return EXPLANATION_STYLES.find((style) => style.id === styleId) ?? EXPLANATION_STYLES[0]
-}
-
-export function getTrustStatusFromStyle(styleId = getExplanationStyleId()) {
-  return getExplanationStyle(styleId).status
+export function getExplanationStyle(styleId) {
+  return EXPLANATION_STYLES.find((style) => style.id === styleId) ?? EXPLANATION_STYLES[1]
 }

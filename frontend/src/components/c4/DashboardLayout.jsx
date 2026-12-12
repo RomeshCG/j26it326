@@ -42,7 +42,7 @@ const PAGE_TITLES = {
   "/loan-officer/branch": "Branch Portfolio",
   "/loan-officer/risk-report": "Risk Report",
   "/loan-officer/trust-profile": "My Trust Profile",
-  "/research/ab-experiment": "A/B Experiment",
+  "/research/reliance-study": "Reliance Study",
 }
 
 function getPageTitle(pathname) {
