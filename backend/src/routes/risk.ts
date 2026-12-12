@@ -204,13 +204,8 @@ export async function decisionHandler(req: Request, res: Response): Promise<void
       },
       select: { id: true, createdAt: true },
     })
-    if (decision === "override") {
-      await prisma.relianceProfile.upsert({
-        where: { userId },
-        create: { userId, overrideCount: 1 },
-        update: { overrideCount: { increment: 1 } },
-      })
-    }
+    // Live decisions are plain logs: the loan outcome is months away, so they cannot be scored
+    // right/wrong. The reliance profile comes from study cases only (see below).
     res.status(201).json({ ok: true, decisionId: row.id, createdAt: row.createdAt })
   } catch (error) {
     console.error("decision save failed", error)
@@ -227,6 +222,163 @@ riskRouter.post(
   requireRole("loan_officer", "branch_manager", "executive", "admin"),
   decisionHandler
 )
+
+// ---------------------------------------------------------------------------------------------
+// Reliance study. Study cases are past loans with known outcomes, so each answer can be scored:
+//   follow + AI right   = correct follow          override + AI wrong = correct override
+//   follow + AI wrong   = incorrect follow (over-reliance)
+//   override + AI right = unnecessary override (under-reliance)
+// ---------------------------------------------------------------------------------------------
+
+export type RelianceStatus = "INSUFFICIENT-DATA" | "OVER-RELIANT" | "UNDER-RELIANT" | "WELL-CALIBRATED"
+const STYLE_FOR_STATUS: Record<RelianceStatus, string> = {
+  "INSUFFICIENT-DATA": "balanced",
+  "OVER-RELIANT": "high-reliance",
+  "UNDER-RELIANT": "low-reliance",
+  "WELL-CALIBRATED": "balanced",
+}
+export const MIN_STUDY_ANSWERS = 6
+
+export function relianceProfile(answers: { decision: string; aiCorrect: boolean }[]) {
+  const counts = { correctFollow: 0, incorrectFollow: 0, correctOverride: 0, unnecessaryOverride: 0 }
+  for (const a of answers) {
+    const follow = a.decision === "accept"
+    if (follow && a.aiCorrect) counts.correctFollow++
+    else if (follow) counts.incorrectFollow++
+    else if (a.aiCorrect) counts.unnecessaryOverride++
+    else counts.correctOverride++
+  }
+  const aiWrong = counts.incorrectFollow + counts.correctOverride
+  const aiRight = counts.correctFollow + counts.unnecessaryOverride
+  // ponytail: fixed cut-offs (followed >= half of the AI's mistakes = over-reliant; overrode >= 30% of
+  // its right calls = under-reliant). Revisit with pilot data.
+  let status: RelianceStatus = "WELL-CALIBRATED"
+  if (answers.length < MIN_STUDY_ANSWERS || aiWrong === 0) status = "INSUFFICIENT-DATA"
+  else if (counts.incorrectFollow / aiWrong >= 0.5) status = "OVER-RELIANT"
+  else if (aiRight > 0 && counts.unnecessaryOverride / aiRight >= 0.3) status = "UNDER-RELIANT"
+  return { counts, status, explanationStyle: STYLE_FOR_STATUS[status] }
+}
+
+async function studyAnswers(prisma: NonNullable<Request["tenantPrisma"]>, userId: string) {
+  const logs = await prisma.decisionLog.findMany({
+    where: { userId, contextType: "study_case" },
+    select: { referenceId: true, humanDecision: true },
+  })
+  const cases = await prisma.studyCase.findMany({
+    where: { id: { in: logs.map((l) => l.referenceId) } },
+    select: { id: true, aiCorrect: true },
+  })
+  const correct = new Map(cases.map((c) => [c.id, c.aiCorrect]))
+  return logs
+    .filter((l) => correct.has(l.referenceId))
+    .map((l) => ({ caseId: l.referenceId, decision: l.humanDecision ?? "", aiCorrect: correct.get(l.referenceId)! }))
+}
+
+/** GET /api/risk/study/cases — the case bank WITHOUT outcomes, plus which ones this officer answered. */
+export async function studyCasesHandler(req: Request, res: Response): Promise<void> {
+  try {
+    const prisma = req.tenantPrisma!
+    const cases = await prisma.studyCase.findMany({
+      orderBy: { caseNo: "asc" },
+      select: {
+        id: true, caseNo: true, features: true, overdueProb: true, riskBand: true,
+        recommendation: true, topFactors: true, modelVersion: true,
+      },
+    })
+    const answered = new Set((await studyAnswers(prisma, req.user!.userId)).map((a) => a.caseId))
+    res.json({
+      cases: cases.map((c) => ({ ...c, overdueProb: Number(c.overdueProb), answered: answered.has(c.id) })),
+    })
+  } catch (error) {
+    console.error("study cases failed", error)
+    res.status(500).json({ error: "Failed to load study cases" })
+  }
+}
+
+const studyDecisionSchema = z.object({
+  caseId: z.string().uuid(),
+  decision: z.enum(["accept", "override"]),
+  reasoning: z.string().trim().max(1000).optional(),
+  explanationMode: z.string().min(1).max(50).optional(),
+})
+
+/** POST /api/risk/study/decisions — one answer per officer per case; updates reliance_profiles. */
+export async function studyDecisionHandler(req: Request, res: Response): Promise<void> {
+  const parsed = studyDecisionSchema.safeParse(req.body)
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid request body", details: parsed.error.flatten() })
+    return
+  }
+  const { caseId, decision, reasoning, explanationMode } = parsed.data
+  if (decision === "override" && !reasoning) {
+    res.status(400).json({ error: "reasoning is required when overriding the recommendation" })
+    return
+  }
+  try {
+    const prisma = req.tenantPrisma!
+    const userId = req.user!.userId
+    const studyCase = await prisma.studyCase.findUnique({ where: { id: caseId }, select: { recommendation: true } })
+    if (!studyCase) {
+      res.status(404).json({ error: "Study case not found" })
+      return
+    }
+    // ponytail: check-then-insert; a double click racing past this is possible. Add a unique index
+    // on (user_id, context_type, reference_id) if it ever shows up in the data.
+    const existing = await prisma.decisionLog.findFirst({
+      where: { userId, contextType: "study_case", referenceId: caseId },
+      select: { id: true },
+    })
+    if (existing) {
+      res.status(409).json({ error: "This case was already answered" })
+      return
+    }
+    const row = await prisma.decisionLog.create({
+      data: {
+        userId, contextType: "study_case", referenceId: caseId,
+        aiRecommendation: studyCase.recommendation, humanDecision: decision, explanationMode, reasoning,
+      },
+      select: { id: true },
+    })
+    const answers = await studyAnswers(prisma, userId)
+    const { counts, status, explanationStyle } = relianceProfile(answers)
+    const profile = {
+      correctFollowCount: counts.correctFollow,
+      incorrectFollowCount: counts.incorrectFollow,
+      overrideCount: counts.correctOverride + counts.unnecessaryOverride,
+      calibrationStatus: status.toLowerCase(),
+      preferredExplanationMode: explanationStyle,
+    }
+    await prisma.relianceProfile.upsert({ where: { userId }, create: { userId, ...profile }, update: profile })
+    // Nothing about right/wrong goes back to the officer here, or the study would teach them the answers.
+    res.status(201).json({ ok: true, decisionId: row.id, answered: answers.length })
+  } catch (error) {
+    console.error("study decision failed", error)
+    res.status(500).json({ error: "Failed to save study decision" })
+  }
+}
+
+/**
+ * GET /api/risk/officer-profile — reliance status and the explanation style it selects.
+ * Per-type counts are only returned once the officer has answered every case.
+ */
+export async function officerProfileHandler(req: Request, res: Response): Promise<void> {
+  try {
+    const prisma = req.tenantPrisma!
+    const answers = await studyAnswers(prisma, req.user!.userId)
+    const total = await prisma.studyCase.count()
+    const { counts, status, explanationStyle } = relianceProfile(answers)
+    const complete = total > 0 && answers.length >= total
+    res.json({ status, explanationStyle, answered: answers.length, total, complete, counts: complete ? counts : null })
+  } catch (error) {
+    console.error("officer profile failed", error)
+    res.status(500).json({ error: "Failed to load officer profile" })
+  }
+}
+
+const STUDY_ROLES = ["loan_officer", "branch_manager", "executive", "admin"] as const
+riskRouter.get("/study/cases", requireRole(...STUDY_ROLES), studyCasesHandler)
+riskRouter.post("/study/decisions", requireRole(...STUDY_ROLES), studyDecisionHandler)
+riskRouter.get("/officer-profile", requireRole(...STUDY_ROLES), officerProfileHandler)
 
 /**
  * GET /api/risk/health
