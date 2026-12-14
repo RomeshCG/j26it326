@@ -23,7 +23,13 @@ import {
   isBranchOverridePending,
 } from "./branch-context"
 import { ensureApplicationIdentifiers } from "./identifiers"
-import { createAndSaveApplication, getApplication, saveApplication } from "./storage"
+import {
+  createAndSaveApplication,
+  getApplication,
+  saveApplication,
+  saveApplicationToApi,
+  submitApplicationToApi,
+} from "./storage"
 import { computeVehicleRiskScore, computeVehicleSummary } from "./vehicle/calculations"
 import { VEHICLE_WIZARD_STEPS } from "./vehicle/constants"
 import { validateVehicleStep } from "./vehicle/validation"
@@ -110,13 +116,20 @@ export default function VehicleApplicationWizard() {
     setSavedNotice("")
   }
 
-  function handleSaveDraft() {
+  async function handleSaveDraft() {
     setSaving(true)
-    persist({ ...application, status: "draft" })
-    window.setTimeout(() => {
+    setSavedNotice("")
+    try {
+      const savedDraft = await saveApplicationToApi({ ...application, status: "draft" })
+      setApplication(savedDraft)
+      setSavedNotice("Draft saved to server")
+    } catch (err) {
+      console.warn("Draft API save failed:", err)
+      persist({ ...application, status: "draft" })
+      setSavedNotice(err?.message || "Saved in session (API unavailable)")
+    } finally {
       setSaving(false)
-      setSavedNotice("Draft saved")
-    }, 400)
+    }
   }
 
   function goToStep(nextStep) {
@@ -162,7 +175,22 @@ export default function VehicleApplicationWizard() {
 
     setRunning(true)
     const features = mapVehicleFormToM1Features(form, summary)
-    const appUuid = application.uuid || generateUuid()
+    let submittedApp
+    try {
+      submittedApp = await submitApplicationToApi({
+        ...application,
+        form,
+        features,
+      })
+      setApplication(submittedApp)
+    } catch (err) {
+      console.error("Failed to submit vehicle application to M3 API:", err)
+      setErrors({ submit: err?.message || "Failed to submit application to server." })
+      setRunning(false)
+      return
+    }
+
+    const appUuid = submittedApp.serverApplicationId || submittedApp.uuid || generateUuid()
     let riskScore = computeVehicleRiskScore(form, summary)
 
     try {
@@ -184,10 +212,10 @@ export default function VehicleApplicationWizard() {
       console.warn("Live M1 scoring failed, proceeding with mapped features and local score:", err)
     }
 
-    const saved = persist({
-      ...application,
+    persist({
+      ...submittedApp,
       uuid: appUuid,
-      status: "assessed",
+      status: "submitted",
       currentStep: 5,
       riskScore,
       features,
