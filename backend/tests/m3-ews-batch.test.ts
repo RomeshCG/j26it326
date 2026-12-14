@@ -90,6 +90,12 @@ test("POST /batch-score runs PAR fallback when M3_ML_SERVICE_URL is unset and cr
         },
       ],
     },
+    lendingGroup: {
+      findMany: async () => [],
+    },
+    groupRepaymentStat: {
+      upsert: async () => ({}),
+    },
     parStatus: {
       create: async ({ data }: any) => data,
       findMany: async () => [
@@ -154,20 +160,27 @@ test("POST /batch-score proxies to live ML service when M3_ML_SERVICE_URL is set
   assert.equal(bad.status, 502)
 })
 
-test("POST /alerts/:id/interventions validates UUID and required actionTaken", async () => {
+test("POST /alerts/:id/interventions validates UUID, actionTaken, and fixed outcome enum", async () => {
   const intHandler = findRouteHandler(ewsRouter, "post", "/alerts/:id/interventions")
 
   const badId = await invokeHandler(intHandler, {
     params: { id: "not-a-uuid" },
-    body: { actionTaken: "call" },
+    body: { actionTaken: "call", outcome: "promise" },
     tenantPrisma: {},
   })
   assert.equal(badId.status, 400)
 
   const missingAction = await invokeHandler(intHandler, {
     params: { id: "44444444-4444-4444-8444-444444444444" },
-    body: { actionTaken: "" },
+    body: { actionTaken: "", outcome: "cured" },
     tenantPrisma: {},
   })
   assert.equal(missingAction.status, 400)
+
+  const badOutcome = await invokeHandler(intHandler, {
+    params: { id: "44444444-4444-4444-8444-444444444444" },
+    body: { actionTaken: "call", outcome: "free text not allowed" },
+    tenantPrisma: {},
+  })
+  assert.equal(badOutcome.status, 400)
 })
