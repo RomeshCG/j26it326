@@ -1,14 +1,15 @@
 """
 M3 EWS — Early Warning Distress Model Training
 ===============================================
-Trains an Early Warning System (EWS) model to predict microfinance loan distress
-(approaching PAR30 default) 30 to 60 days in advance.
+Trains an Early Warning System (EWS) model to flag microfinance loan distress
+(approaching PAR30 default) using an honest out-of-time split by disbursement date.
 
 Key design:
-- Temporal cohort split (Train -> Validation -> Test)
-- Minority class weighting (distress is ~10-15% of portfolio)
-- Threshold optimization on Validation PR curve
-- Model artifact export with metadata & feature importances
+- Out-of-time chronological split by disb_date (70% Train -> 15% Val -> 15% Test)
+- Leakage ablation study dropping partial_payment_rate and term_completion_pct
+- Minority class weighting (scale_pos_weight)
+- Threshold optimization on Validation F1
+- Model artifact export with metadata, ablation results & feature importances
 
 Usage:
     python ml/m3_ews/train/train_model.py \
@@ -31,7 +32,6 @@ import pandas as pd
 
 FEATURE_COLS = [
     "repayment_on_time_rate_3m",
-    "repayment_on_time_rate_6m",
     "avg_days_late_3m",
     "consecutive_missed",
     "partial_payment_rate",
@@ -46,6 +46,10 @@ FEATURE_COLS = [
     "is_new_to_banking",
     "term_completion_pct",
 ]
+
+# Leakage ablation drops features most tied to cross-sectional snapshot state
+ABLATION_DROPPED_FEATURES = ["partial_payment_rate", "term_completion_pct"]
+ABLATION_FEATURE_COLS = [f for f in FEATURE_COLS if f not in ABLATION_DROPPED_FEATURES]
 
 TARGET_COL = "distress_label"
 
@@ -73,9 +77,10 @@ def parse_args():
 
 def load_and_split_data(csv_path: str):
     """
-    Loads dataset and performs honest Center-based Group split:
-    70% Train, 15% Validation (for threshold selection), 15% Test (unseen holdout centers).
-    Guarantees 0 center overlap between train and test sets to prevent peer-borrower leakage.
+    Loads dataset and performs an out-of-time chronological split by disb_date:
+    - Earliest 70% of disbursed loans -> Train
+    - Next 15% -> Validation (threshold selection)
+    - Most recent 15% -> Out-of-time Test holdout
     """
     df = pd.read_csv(csv_path)
     print(f"[M3 Train] Loaded {len(df)} records from {csv_path}")
@@ -87,28 +92,55 @@ def load_and_split_data(csv_path: str):
     if TARGET_COL not in df.columns:
         raise ValueError(f"Missing target column '{TARGET_COL}' in CSV")
 
-    if "center" in df.columns and df["center"].nunique() > 10:
-        from sklearn.model_selection import GroupShuffleSplit
-        # 1. Split off 15% holdout test centers
-        gss_test = GroupShuffleSplit(n_splits=1, test_size=0.15, random_state=42)
-        trainval_idx, test_idx = next(gss_test.split(df, groups=df["center"]))
-        trainval_df = df.iloc[trainval_idx].reset_index(drop=True)
-        test_df = df.iloc[test_idx].reset_index(drop=True)
+    split_info = {"strategy": "sequential_fallback"}
 
-        # 2. Split remaining 85% into Train (70% total) and Val (15% total -> 15/85 = ~0.176)
-        gss_val = GroupShuffleSplit(n_splits=1, test_size=0.1765, random_state=42)
-        train_idx, val_idx = next(gss_val.split(trainval_df, groups=trainval_df["center"]))
-        train_df = trainval_df.iloc[train_idx].reset_index(drop=True)
-        val_df = trainval_df.iloc[val_idx].reset_index(drop=True)
+    if "disb_date" in df.columns:
+        parsed_dates = pd.to_datetime(df["disb_date"], errors="coerce")
+        valid_mask = parsed_dates.notna()
+        if valid_mask.sum() >= int(len(df) * 0.8):
+            df = df.loc[valid_mask].copy()
+            df["_disb_dt"] = parsed_dates.loc[valid_mask]
+            df = df.sort_values("_disb_dt", ascending=True).reset_index(drop=True)
 
-        print(f"  [Center-Based Split] Train centers: {train_df['center'].nunique()}, Val centers: {val_df['center'].nunique()}, Test centers: {test_df['center'].nunique()}")
+            n = len(df)
+            train_end = int(n * 0.70)
+            val_end = int(n * 0.85)
+            train_df = df.iloc[:train_end].drop(columns=["_disb_dt"]).reset_index(drop=True)
+            val_df = df.iloc[train_end:val_end].drop(columns=["_disb_dt"]).reset_index(drop=True)
+            test_df = df.iloc[val_end:].drop(columns=["_disb_dt"]).reset_index(drop=True)
+
+            split_info = {
+                "strategy": "out_of_time_disb_date",
+                "train_start": str(df["_disb_dt"].iloc[0].date()),
+                "train_end": str(df["_disb_dt"].iloc[train_end - 1].date()),
+                "val_start": str(df["_disb_dt"].iloc[train_end].date()),
+                "val_end": str(df["_disb_dt"].iloc[val_end - 1].date()),
+                "test_start": str(df["_disb_dt"].iloc[val_end].date()),
+                "test_end": str(df["_disb_dt"].iloc[-1].date()),
+                "train_rows": len(train_df),
+                "val_rows": len(val_df),
+                "test_rows": len(test_df),
+            }
+            print(
+                f"  [Out-of-Time Split by disb_date]\n"
+                f"    Train: {split_info['train_start']} -> {split_info['train_end']} ({len(train_df)} rows)\n"
+                f"    Val  : {split_info['val_start']} -> {split_info['val_end']} ({len(val_df)} rows)\n"
+                f"    Test : {split_info['test_start']} -> {split_info['test_end']} ({len(test_df)} rows)"
+            )
+        else:
+            n = len(df)
+            train_end = int(n * 0.70)
+            val_end = int(n * 0.85)
+            train_df = df.iloc[:train_end].reset_index(drop=True)
+            val_df = df.iloc[train_end:val_end].reset_index(drop=True)
+            test_df = df.iloc[val_end:].reset_index(drop=True)
     else:
         n = len(df)
         train_end = int(n * 0.70)
         val_end = int(n * 0.85)
-        train_df = df.iloc[:train_end]
-        val_df = df.iloc[train_end:val_end]
-        test_df = df.iloc[val_end:]
+        train_df = df.iloc[:train_end].reset_index(drop=True)
+        val_df = df.iloc[train_end:val_end].reset_index(drop=True)
+        test_df = df.iloc[val_end:].reset_index(drop=True)
 
     print(f"  Train set : {len(train_df)} rows (distress: {train_df[TARGET_COL].mean():.2%})")
     print(f"  Val set   : {len(val_df)} rows (distress: {val_df[TARGET_COL].mean():.2%})")
@@ -117,18 +149,9 @@ def load_and_split_data(csv_path: str):
     # Save holdout test set to disk for independent evaluation
     test_out = Path(csv_path).parent / "test_cohort.csv"
     test_df.to_csv(test_out, index=False)
-    print(f"  [Saved] Unseen test cohort written -> {test_out}")
+    print(f"  [Saved] Out-of-time test cohort written -> {test_out}")
 
-    X_train = train_df[FEATURE_COLS].values
-    y_train = train_df[TARGET_COL].values
-
-    X_val = val_df[FEATURE_COLS].values
-    y_val = val_df[TARGET_COL].values
-
-    X_test = test_df[FEATURE_COLS].values
-    y_test = test_df[TARGET_COL].values
-
-    return (X_train, y_train), (X_val, y_val), (X_test, y_test)
+    return train_df, val_df, test_df, split_info
 
 
 def create_model(model_family: str, scale_pos_weight: float):
@@ -217,7 +240,11 @@ def main():
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    (X_train, y_train), (X_val, y_val), (X_test, y_test) = load_and_split_data(args.data)
+    train_df, val_df, test_df, split_info = load_and_split_data(args.data)
+
+    X_train, y_train = train_df[FEATURE_COLS].values, train_df[TARGET_COL].values
+    X_val, y_val = val_df[FEATURE_COLS].values, val_df[TARGET_COL].values
+    X_test, y_test = test_df[FEATURE_COLS].values, test_df[TARGET_COL].values
 
     n_pos = int(np.sum(y_train == 1))
     n_neg = int(np.sum(y_train == 0))
@@ -225,7 +252,7 @@ def main():
     print(f"[M3 Train] Class weighting scale_pos_weight = {scale_pos}")
 
     model = create_model(args.model_family, scale_pos)
-    print(f"[M3 Train] Fitting {model.__class__.__name__}...")
+    print(f"[M3 Train] Fitting {model.__class__.__name__} on {len(FEATURE_COLS)} features...")
     model.fit(X_train, y_train)
 
     # Validation & threshold search
@@ -237,10 +264,10 @@ def main():
     print(f"  Val Recall    : {val_metrics['recall']:.2%}")
     print(f"  Val ROC-AUC   : {val_metrics['auc']:.4f}")
 
-    # Holdout Test set evaluation (unbiased)
+    # Holdout Test set evaluation (out-of-time)
     test_probs = model.predict_proba(X_test)[:, 1]
     test_metrics = compute_metrics(y_test, test_probs, threshold=optimal_thresh)
-    print("\n[M3 Train] === Unseen Holdout Test Performance ===")
+    print("\n[M3 Train] === Out-of-Time Holdout Test Performance (Full 14 Features) ===")
     print(f"  Test Precision: {test_metrics['precision']:.2%}")
     print(f"  Test Recall   : {test_metrics['recall']:.2%}")
     print(f"  Test F1 Score : {test_metrics['f1']:.4f}")
@@ -259,6 +286,34 @@ def main():
     for f, imp in list(importances.items())[:5]:
         print(f"    - {f:30s}: {imp:.4f}")
 
+    # ── Leakage Ablation: drop partial_payment_rate & term_completion_pct ─────
+    ablation_model = create_model(args.model_family, scale_pos)
+    ablation_model.fit(train_df[ABLATION_FEATURE_COLS].values, y_train)
+    abl_val_probs = ablation_model.predict_proba(val_df[ABLATION_FEATURE_COLS].values)[:, 1]
+    abl_thresh, _ = find_optimal_threshold(y_val, abl_val_probs)
+    abl_val_metrics = compute_metrics(y_val, abl_val_probs, threshold=abl_thresh)
+    abl_test_probs = ablation_model.predict_proba(test_df[ABLATION_FEATURE_COLS].values)[:, 1]
+    abl_test_metrics = compute_metrics(y_test, abl_test_probs, threshold=abl_thresh)
+
+    if hasattr(ablation_model, "feature_importances_"):
+        abl_importances = {
+            f: round(float(imp), 4)
+            for f, imp in sorted(
+                zip(ABLATION_FEATURE_COLS, ablation_model.feature_importances_),
+                key=lambda x: x[1],
+                reverse=True,
+            )
+        }
+    else:
+        abl_importances = {f: 0.0 for f in ABLATION_FEATURE_COLS}
+
+    print("\n[M3 Train] === Leakage Ablation (Without partial_payment_rate & term_completion_pct) ===")
+    print(f"  Ablation Threshold: {abl_thresh}")
+    print(f"  Ablation Precision: {abl_test_metrics['precision']:.2%}")
+    print(f"  Ablation Recall   : {abl_test_metrics['recall']:.2%}")
+    print(f"  Ablation F1 Score : {abl_test_metrics['f1']:.4f} (delta {abl_test_metrics['f1'] - test_metrics['f1']:+.4f})")
+    print(f"  Ablation ROC-AUC  : {abl_test_metrics['auc']:.4f} (delta {abl_test_metrics['auc'] - test_metrics['auc']:+.4f})")
+
     # Save artifacts
     model_path = output_dir / "ews_model.joblib"
     meta_path = output_dir / "model_metadata.json"
@@ -268,10 +323,21 @@ def main():
         "model_name": "M3 EWS Loan Distress Classifier",
         "algorithm": model.__class__.__name__,
         "features": FEATURE_COLS,
+        "split": split_info,
         "optimal_threshold": optimal_thresh,
         "metrics_val": val_metrics,
         "metrics_test": test_metrics,
         "feature_importances": importances,
+        "leakage_ablation": {
+            "dropped_features": ABLATION_DROPPED_FEATURES,
+            "features": ABLATION_FEATURE_COLS,
+            "optimal_threshold": abl_thresh,
+            "metrics_val": abl_val_metrics,
+            "metrics_test": abl_test_metrics,
+            "f1_delta": round(abl_test_metrics["f1"] - test_metrics["f1"], 4),
+            "auc_delta": round(abl_test_metrics["auc"] - test_metrics["auc"], 4),
+            "feature_importances": abl_importances,
+        },
     }
 
     with open(meta_path, "w", encoding="utf-8") as f:

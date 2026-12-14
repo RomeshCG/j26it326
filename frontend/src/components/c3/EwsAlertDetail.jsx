@@ -37,12 +37,19 @@ const INTERVENTIONS = [
   { id: "grace", label: "Grace Period" },
 ]
 
+const INTERVENTION_OUTCOMES = [
+  { id: "cured", label: "Cured" },
+  { id: "promise", label: "Promise to Pay" },
+  { id: "restructured", label: "Restructured" },
+  { id: "no_change", label: "No Change" },
+]
+
 export default function EwsAlertDetail({ alertId, onBack }) {
   const [alert, setAlert] = useState(ALERTS[alertId] ?? ALERTS["EWS-1042"])
-  const [isLive, setIsLive] = useState(false)
   const [interventionsList, setInterventionsList] = useState([])
   const [selected, setSelected] = useState(null)
   const [outcome, setOutcome] = useState("")
+  const [notes, setNotes] = useState("")
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [saveError, setSaveError] = useState(null)
@@ -71,10 +78,9 @@ export default function EwsAlertDetail({ alertId, onBack }) {
           if (Array.isArray(live.interventions)) {
             setInterventionsList(live.interventions)
           }
-          setIsLive(true)
         }
       } catch {
-        if (active) setIsLive(false)
+        // Fallback alert stays active when backend is unreachable
       }
     }
     loadAlert()
@@ -87,26 +93,28 @@ export default function EwsAlertDetail({ alertId, onBack }) {
   const threshold = alert.threshold ?? 60
 
   async function handleSave() {
-    if (!selected || !outcome.trim()) return
+    if (!selected || !outcome) return
     setSaving(true)
     setSaveError(null)
     try {
       await logIntervention(alertId, {
         actionTaken: selected,
-        outcome: outcome.trim(),
-        resolveAlert: true,
+        outcome,
+        notes: notes.trim() || undefined,
+        resolveAlert: outcome === "cured" || outcome === "restructured",
       })
       setInterventionsList((prev) => [
         {
           id: `int-${Date.now()}`,
           actionTaken: selected,
-          outcome: outcome.trim(),
+          outcome,
           loggedAt: new Date().toISOString(),
         },
         ...prev,
       ])
       setSaved(true)
       setOutcome("")
+      setNotes("")
       setSelected(null)
     } catch (err) {
       console.error("Failed to log intervention:", err)
@@ -289,7 +297,11 @@ export default function EwsAlertDetail({ alertId, onBack }) {
                       {item.loggedAt ? new Date(item.loggedAt).toLocaleDateString() : "Recent"}
                     </span>
                   </div>
-                  <p className="text-sm text-muted-foreground">{item.outcome}</p>
+                  <div className="flex items-center gap-2">
+                    <Badge variant="outline">
+                      {INTERVENTION_OUTCOMES.find((o) => o.id === item.outcome)?.label || item.outcome}
+                    </Badge>
+                  </div>
                 </div>
               </div>
             ))}
@@ -325,15 +337,39 @@ export default function EwsAlertDetail({ alertId, onBack }) {
             ))}
           </div>
           <div className="space-y-2">
-            <Label htmlFor="outcome">Outcome notes</Label>
+            <Label>Intervention outcome</Label>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {INTERVENTION_OUTCOMES.map((item) => (
+                <Button
+                  key={item.id}
+                  type="button"
+                  size="lg"
+                  variant={outcome === item.id ? "default" : "outline"}
+                  className={
+                    outcome === item.id
+                      ? "h-11 cursor-pointer border-primary"
+                      : "h-11 cursor-pointer"
+                  }
+                  onClick={() => {
+                    setOutcome(item.id)
+                    setSaved(false)
+                  }}
+                >
+                  {item.label}
+                </Button>
+              ))}
+            </div>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="intervention-notes">Field notes (optional)</Label>
             <Textarea
-              id="outcome"
-              value={outcome}
+              id="intervention-notes"
+              value={notes}
               onChange={(event) => {
-                setOutcome(event.target.value)
+                setNotes(event.target.value)
                 setSaved(false)
               }}
-              placeholder="What happened, next follow-up, and borrower response…"
+              placeholder="Optional borrower context or next follow-up date…"
             />
           </div>
         </CardContent>
@@ -347,7 +383,7 @@ export default function EwsAlertDetail({ alertId, onBack }) {
             type="button"
             size="lg"
             className="cursor-pointer"
-            disabled={!selected || !outcome.trim() || saving}
+            disabled={!selected || !outcome || saving}
             onClick={handleSave}
           >
             {saving ? <Loader2 className="animate-spin" /> : null}

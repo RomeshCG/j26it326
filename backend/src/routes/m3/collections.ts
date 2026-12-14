@@ -6,6 +6,7 @@
  * GET  /api/m3/collections/:id      Collection detail + receipt(s)
  * POST /api/m3/collections/sync     Offline batch sync (array of queued entries)
  */
+import { createHash } from "crypto"
 import { Router } from "express"
 import { z } from "zod"
 import { requireAuth, requireRole } from "../../lib/m3/auth.js"
@@ -14,6 +15,21 @@ import { emitPaymentCollected } from "../../lib/m3/m2-events.js"
 import { qs, p } from "../../lib/m3/query-helpers.js"
 
 export const collectionsRouter = Router()
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/**
+ * Derive a deterministic RFC 4122 UUID from a client-supplied localId so offline
+ * sync retries deduplicate against collections.id without requiring a schema migration.
+ */
+function localIdToUuid(localId: string): string {
+  if (UUID_RE.test(localId)) return localId.toLowerCase()
+  const hash = createHash("sha256").update(`m3-collection:${localId}`).digest()
+  hash[6] = (hash[6] & 0x0f) | 0x50 // version 5
+  hash[8] = (hash[8] & 0x3f) | 0x80 // RFC 4122 variant
+  const hex = hash.subarray(0, 16).toString("hex")
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
+}
 
 // ── Shared schema ─────────────────────────────────────────────────────────────
 const CollectionEntrySchema = z.object({
@@ -25,6 +41,7 @@ const CollectionEntrySchema = z.object({
   notes: z.string().optional(),
   promiseDate: z.string().optional(),
   syncedOfflineEntry: z.boolean().optional().default(false),
+  localId: z.string().min(1).max(128).optional(),
 })
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -34,9 +51,27 @@ async function processCollection(
   officerId: string,
   _institutionId: string
 ) {
+  const deterministicId = entry.localId ? localIdToUuid(entry.localId) : undefined
+
+  // 0. Idempotency check: if this localId was already synced, return existing record
+  if (deterministicId) {
+    const existing = await tx.collection.findUnique({
+      where: { id: deterministicId },
+      include: { receipts: true },
+    })
+    if (existing) {
+      return {
+        collection: existing,
+        receipt: existing.receipts?.[0] ?? null,
+        deduplicated: true,
+      }
+    }
+  }
+
   // 1. Create the collection record
   const collection = await tx.collection.create({
     data: {
+      ...(deterministicId ? { id: deterministicId } : {}),
       loanId: entry.loanId,
       scheduleId: entry.scheduleId,
       officerId,
@@ -84,7 +119,7 @@ async function processCollection(
     })
   }
 
-  return { collection, receipt }
+  return { collection, receipt, deduplicated: false }
 }
 
 // ── POST /api/m3/collections ─────────────────────────────────────────────────
@@ -105,12 +140,12 @@ collectionsRouter.post(
     const entry = parsed.data
 
     try {
-      const { collection, receipt } = await tenant.prisma.$transaction(async (tx) => {
+      const { collection, receipt, deduplicated } = await tenant.prisma.$transaction(async (tx) => {
         return processCollection(tx as any, entry, req.auth!.userId, tenant.institutionId)
       })
 
-      // Emit M2 event (best-effort)
-      if (entry.amountCollected > 0) {
+      // Emit M2 event (best-effort) only for newly created collections
+      if (!deduplicated && entry.amountCollected > 0) {
         emitPaymentCollected({
           loanId: entry.loanId,
           collectionId: collection.id,
@@ -120,7 +155,7 @@ collectionsRouter.post(
         }).catch((err) => console.error("[M3→M2] Failed to emit payment_collected event:", err))
       }
 
-      res.status(201).json({ data: { collection, receipt } })
+      res.status(deduplicated ? 200 : 201).json({ data: { collection, receipt, deduplicated } })
     } catch (err) {
       const message = err instanceof Error ? err.message : "Failed to record collection"
       res.status(500).json({ error: message })
@@ -199,7 +234,7 @@ collectionsRouter.get("/:id", requireAuth, async (req, res) => {
 const SyncPayloadSchema = z.object({
   entries: z.array(
     CollectionEntrySchema.extend({
-      localId: z.string(), // client-side idempotency key
+      localId: z.string().min(1).max(128), // client-side idempotency key
     })
   ),
 })
@@ -220,7 +255,7 @@ collectionsRouter.post(
 
     const results: Array<{
       localId: string
-      status: "created" | "error"
+      status: "created" | "duplicate" | "error"
       collectionId?: string
       receiptNumber?: string
       error?: string
@@ -228,11 +263,16 @@ collectionsRouter.post(
 
     for (const entry of parsed.data.entries) {
       try {
-        const { collection, receipt } = await tenant.prisma.$transaction(async (tx) => {
-          return processCollection(tx as any, entry, req.auth!.userId, tenant.institutionId)
+        const { collection, receipt, deduplicated } = await tenant.prisma.$transaction(async (tx) => {
+          return processCollection(
+            tx as any,
+            { ...entry, syncedOfflineEntry: true },
+            req.auth!.userId,
+            tenant.institutionId
+          )
         })
 
-        if (entry.amountCollected > 0) {
+        if (!deduplicated && entry.amountCollected > 0) {
           emitPaymentCollected({
             loanId: entry.loanId,
             collectionId: collection.id,
@@ -244,7 +284,7 @@ collectionsRouter.post(
 
         results.push({
           localId: entry.localId,
-          status: "created",
+          status: deduplicated ? "duplicate" : "created",
           collectionId: collection.id,
           receiptNumber: receipt?.receiptNumber,
         })
