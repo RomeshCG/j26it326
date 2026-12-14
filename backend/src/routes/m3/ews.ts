@@ -13,6 +13,11 @@ import { z } from "zod"
 import { requireAuth, requireRole } from "../../lib/m3/auth.js"
 import { resolveTenant } from "../../lib/m3/tenant-guard.js"
 import { computePar } from "../../lib/m3/par-computer.js"
+import {
+  computeAndWriteGroupRepaymentStats,
+  computePaymentVelocity,
+  fuseTemporalSignals,
+} from "../../lib/m3/signal-fusion.js"
 import { qs, p } from "../../lib/m3/query-helpers.js"
 
 export const ewsRouter = Router()
@@ -319,6 +324,7 @@ ewsRouter.post(
       // ── Heuristic fallback ──────────────────────────────────────
       try {
         const parSummary = await computePar(tenant.prisma)
+        const groupStats = await computeAndWriteGroupRepaymentStats(tenant.prisma)
 
         // Fetch loans that are PAR30 or PAR90 from latest computation
         const at = parSummary.computedAt
@@ -334,6 +340,9 @@ ewsRouter.post(
                 borrowerId: true,
                 groupId: true,
                 principal: true,
+                schedules: {
+                  orderBy: { installmentNo: "asc" },
+                },
               },
             },
           },
@@ -344,6 +353,9 @@ ewsRouter.post(
           const distressScore = par.parBucket === "PAR90" ? 0.85 : 0.60
           const riskBand = par.parBucket === "PAR90" ? "high" : "watch"
           const rationale = `Loan is ${par.daysPastDue} days past due (${par.parBucket} bucket).`
+          const velocity = computePaymentVelocity(par.loan.schedules ?? [])
+          const groupStat = par.loan.groupId ? (groupStats.get(par.loan.groupId) ?? null) : null
+          const temporalFusion = fuseTemporalSignals(velocity, groupStat)
 
           const score = await tenant.prisma.ewsScore.create({
             data: {
@@ -352,7 +364,11 @@ ewsRouter.post(
               distressScore,
               riskBand,
               modelVersion: "rule_based_par_v1",
-              fusionSummary: { parBucket: par.parBucket, daysPastDue: par.daysPastDue },
+              fusionSummary: {
+                parBucket: par.parBucket,
+                daysPastDue: par.daysPastDue,
+                temporalFusion,
+              },
             },
           })
 
