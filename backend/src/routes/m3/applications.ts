@@ -208,8 +208,8 @@ const ApproveSchema = z.object({
 applicationsRouter.post(
   "/:id/approve",
   requireAuth,
-  // Loan officers complete approve→disburse in the LO UI after risk review (demo + field path).
-  requireRole("loan_officer", "branch_manager", "admin"),
+  // Maker-checker: only branch managers or admins may approve applications.
+  requireRole("branch_manager", "admin"),
   async (req, res) => {
     const tenant = await resolveTenant(req, res)
     if (!tenant) return
@@ -462,33 +462,23 @@ applicationsRouter.post("/assess-risk", requireAuth, async (req, res) => {
         return
       }
     } catch (err) {
-      console.warn("[M3->M1] Live service unreachable, falling back to heuristic estimate:", err)
+      console.warn("[M3->M1] Live service unreachable:", err)
     }
   }
 
-  // Fallback heuristic risk computation when M1 live service is offline
-  const income = d.monthlyIncome > 0 ? d.monthlyIncome : 30000
-  const monthlyInstallment = (d.requestedAmount * 1.15) / d.termMonths
-  const dti = monthlyInstallment / income
-  let riskPct = Math.round((dti * 45) + (d.existingLoans === "yes" ? 18 : 0) + (d.groupMember === "yes" ? -8 : 6))
-  riskPct = Math.max(12, Math.min(88, riskPct))
-  const riskBand = riskPct < 35 ? "low" : riskPct <= 65 ? "medium" : "high"
-
-  res.json({
+  res.status(503).json({
+    error: "score unavailable",
+    message: "M1 credit risk scoring service is unavailable.",
     data: {
-      ok: true,
-      risk_pct: riskPct,
-      risk_band: riskBand,
-      score: 100 - riskPct, // Origination confidence score
-      explanation: {
-        top_factors: [
-          { feature: "debt_to_income", shap: +(dti * 10).toFixed(1), direction: dti > 0.4 ? "increases" : "decreases" },
-          { feature: "group_guarantee", shap: d.groupMember === "yes" ? -5.2 : +4.1, direction: d.groupMember === "yes" ? "decreases" : "increases" },
-          { feature: "existing_obligations", shap: d.existingLoans === "yes" ? +8.4 : -2.1, direction: d.existingLoans === "yes" ? "increases" : "decreases" },
-        ],
-      },
+      ok: false,
+      available: false,
+      status: "score_unavailable",
+      score: null,
+      risk_pct: null,
+      risk_band: null,
+      explanation: null,
     },
-    source: "fallback",
+    source: "unavailable",
   })
 })
 
@@ -572,34 +562,24 @@ applicationsRouter.post(
             return
           }
         } catch (err) {
-          console.warn("[M3->M1] Live service unreachable, falling back to heuristic estimate:", err)
+          console.warn("[M3->M1] Live service unreachable:", err)
         }
       }
 
-      // Fallback heuristic risk computation when M1 live service is offline
-      const monthlyInst = (reqAmt * 1.15) / termMonths
-      const dti = monthlyInst / (income || 30000)
-      let riskPct = Math.round((dti * 45) + (app.applicationType === "group" ? -6 : 4))
-      riskPct = Math.max(12, Math.min(85, riskPct))
-      const riskBand = riskPct < 35 ? "low" : riskPct <= 65 ? "medium" : "high"
-
-      res.json({
+      res.status(503).json({
+        error: "score unavailable",
+        message: "M1 credit risk scoring service is unavailable.",
         data: {
-          ok: true,
+          ok: false,
+          available: false,
           applicationId: app.id,
-          risk_pct: riskPct,
-          risk_band: riskBand,
-          score: 100 - riskPct,
-          classification: riskBand,
-          recommendation: riskBand === "low" ? "approve" : riskBand === "medium" ? "review" : "escalate",
-          explanation: {
-            top_factors: [
-              { feature: "debt_to_income", shap: +(dti * 10).toFixed(1), direction: dti > 0.4 ? "increases" : "decreases" },
-              { feature: "group_guarantee", shap: app.applicationType === "group" ? -5.0 : 4.0, direction: app.applicationType === "group" ? "decreases" : "increases" },
-            ],
-          },
+          status: "score_unavailable",
+          score: null,
+          risk_pct: null,
+          risk_band: null,
+          explanation: null,
         },
-        source: "fallback",
+        source: "unavailable",
       })
     } catch (err) {
       console.error("[M3][Applications] risk scoring error:", err)

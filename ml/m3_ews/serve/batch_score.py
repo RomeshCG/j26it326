@@ -164,7 +164,7 @@ def score_from_db(db_url: str, model, meta: dict, threshold: float, features: li
 
                 repayment_on_time_rate = max(0.1, min(1.0, 1.0 - (consecutive_missed * 0.25)))
                 partial_rate = 0.35 if consecutive_missed >= 2 else (0.15 if consecutive_missed == 1 else 0.0)
-                term_pct = (paid_count / total_schedules) * 100.0
+                term_pct = max(0.0, min(1.0, paid_count / total_schedules))
                 loan_to_income = float(loan["principal"]) / (float(loan["monthly_income"]) * 12.0)
 
                 feature_dict = {
@@ -175,7 +175,7 @@ def score_from_db(db_url: str, model, meta: dict, threshold: float, features: li
                     "partial_payment_rate": partial_rate,
                     "missed_payment_rate": float(consecutive_missed) / float(total_schedules),
                     "promise_kept_rate": 0.4 if consecutive_missed >= 2 else 0.9,
-                    "outstanding_principal": float(loan["principal"]) * (1.0 - (term_pct / 100.0)),
+                    "outstanding_principal": float(loan["principal"]) * (1.0 - term_pct),
                     "loan_to_income_ratio": loan_to_income,
                     "days_since_last_payment": max(5, int(avg_days_late) + 10),
                     "group_repayment_ratio": 0.88,
@@ -217,22 +217,16 @@ def persist_live_records(db_url: str, records: list[dict], model_version: str):
     try:
         with conn:
             with conn.cursor() as cur:
-                # Clear previous un-actioned alerts/scores while strictly preserving alerts with logged interventions
-                cur.execute("""
-                    DELETE FROM ews_alerts 
-                    WHERE id NOT IN (SELECT alert_id FROM interventions WHERE alert_id IS NOT NULL);
-                """)
-                cur.execute("""
-                    DELETE FROM ews_scores 
-                    WHERE id NOT IN (SELECT ews_score_id FROM ews_alerts);
-                """)
+                # Append-only longitudinal scoring: never delete historical ews_scores so lead time can be measured.
+                run_now = datetime.now(timezone.utc)
+                run_date = run_now.date().isoformat()
 
                 scores_inserted = 0
                 alerts_inserted = 0
+                alerts_updated = 0
 
                 for rec in records:
                     score_id = str(uuid.uuid4())
-                    now = datetime.now(timezone.utc)
 
                     cur.execute("""
                         INSERT INTO ews_scores
@@ -246,33 +240,56 @@ def persist_live_records(db_url: str, records: list[dict], model_version: str):
                         rec["risk_band"],
                         model_version,
                         json.dumps({
+                            "run_date": run_date,
+                            "loan_id": rec["loan_id"],
                             "rationale": rec["rationale"],
                             "recommendation": rec["recommendation"],
                             "signals": rec["feature_dict"],
                         }),
-                        now,
+                        run_now,
                     ))
                     scores_inserted += 1
 
                     if rec["is_alert"]:
-                        alert_id = str(uuid.uuid4())
+                        # Reuse an existing open alert for this borrower instead of deleting history or duplicating rows
                         cur.execute("""
-                            INSERT INTO ews_alerts
-                                (id, ews_score_id, branch_id, rationale, status, created_at)
-                            VALUES
-                                (%s, %s, %s, %s, 'new', %s)
-                        """, (
-                            alert_id,
-                            score_id,
-                            rec["branch_id"],
-                            rec["rationale"],
-                            now,
-                        ))
-                        alerts_inserted += 1
+                            SELECT a.id
+                            FROM ews_alerts a
+                            JOIN ews_scores s ON a.ews_score_id = s.id
+                            WHERE s.borrower_id = %s
+                              AND a.status IN ('new', 'in_progress')
+                            ORDER BY a.created_at DESC
+                            LIMIT 1
+                        """, (rec["borrower_id"],))
+                        existing_alert = cur.fetchone()
 
-                print(f"[M3 Batch Score] Persistence Complete:")
-                print(f"  Total scores inserted : {scores_inserted}")
-                print(f"  Total alerts triggered: {alerts_inserted}")
+                        if existing_alert:
+                            cur.execute("""
+                                UPDATE ews_alerts
+                                SET ews_score_id = %s, rationale = %s
+                                WHERE id = %s
+                            """, (score_id, rec["rationale"], existing_alert[0]))
+                            alerts_updated += 1
+                        else:
+                            alert_id = str(uuid.uuid4())
+                            cur.execute("""
+                                INSERT INTO ews_alerts
+                                    (id, ews_score_id, branch_id, rationale, status, created_at)
+                                VALUES
+                                    (%s, %s, %s, %s, 'new', %s)
+                            """, (
+                                alert_id,
+                                score_id,
+                                rec["branch_id"],
+                                rec["rationale"],
+                                run_now,
+                            ))
+                            alerts_inserted += 1
+
+                print(f"[M3 Batch Score] Persistence Complete (run_date={run_date}):")
+                print(f"  Total scores appended : {scores_inserted}")
+                print(f"  New alerts triggered  : {alerts_inserted}")
+                print(f"  Open alerts refreshed : {alerts_updated}")
     finally:
         conn.close()
 

@@ -11,7 +11,7 @@ The EWS predictive model was evaluated on an **unseen holdout test cohort of 111
 | **Precision** | 57.58% | 95.56% | +37.99% |
 | **Recall** | 33.93% | 93.37% | +59.44% |
 | **F1-Score** | 0.4270 | 0.9445 | +0.5175 |
-| **Prediction Lead Time** | 0 days (reactive) | **~14 days** | **Early intervention enabled** |
+| **Prediction Lead Time** | 0 days (reactive) | *Pending longitudinal snapshots* | *Requires multi-period panel data* |
 
 ## 2. Top Distinguishing Distress Signals
 
@@ -30,11 +30,7 @@ The EWS predictive model was evaluated on an **unseen holdout test cohort of 111
 
 ## 4. Methodology & Data Integrity Notes
 
-- **Dataset**: 7,245 loans from partner microfinance loan book (`par30_clean_no_pii.csv`).
-- **Split Strategy**: GroupShuffleSplit by village Center (1,172 Train centers, 252 Validation centers, 252 Test centers) with **0 center overlap** to prevent peer-borrower data leakage.
-- **No Trivial Target Leakage**: Features reflect pre-default friction and historical borrower cadence without conditioning on ground-truth delinquency.
-- False Positives: 17
-- False Negatives: 26
-- True Negatives: 704
-
+- **Dataset**: 1113 holdout test records evaluated from partner microfinance loan book (`par30_clean_no_pii.csv`).
+- **Split Strategy**: Centre-grouped split (GroupShuffleSplit by village Center with 0 center overlap across train/val/test splits to prevent peer-borrower data leakage).
+- **Longitudinal Note**: Because the current loan book dataset is a single cross-sectional snapshot, lead-time advantage will be empirically measured once subsequent partner snapshots are integrated.
 *Report generated automatically by M3 evaluation suite.*

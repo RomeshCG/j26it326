@@ -262,7 +262,7 @@ const batchScoreScript = path.join(repoRoot, "ml", "m3_ews", "serve", "batch_sco
 
 cron.schedule("0 2 * * *", () => {
   console.log(`[M3 Cron] Initiating nightly EWS batch scoring (${new Date().toISOString()})...`)
-  exec(`"${pyExecutable}" "${batchScoreScript}"`, { cwd: repoRoot }, (err, stdout, stderr) => {
+  exec(`"${pyExecutable}" "${batchScoreScript}" --live-db`, { cwd: repoRoot }, (err, stdout, stderr) => {
     if (err) {
       console.error("[M3 Cron] EWS batch scoring error:", err.message)
       if (stderr) console.error("[M3 Cron] Stderr:", stderr)

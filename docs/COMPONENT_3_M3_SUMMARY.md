@@ -80,8 +80,8 @@ The EWS ML pipeline predicts borrower distress ahead of conventional reactive PA
 3. **Batch Scoring Engine:**
    - `serve/batch_score.py`: Nightly batch runner that loads active loans, applies the trained model, calculates risk percentiles, and generates distress alerts directly into the database.
 4. **Evaluation & Shadow Pilot:**
-   - `evaluate/evaluate_model.py`: Generates confusion matrices, ROC-AUC, and Precision-Recall metrics with strict temporal cohort splits (preventing lookahead bias).
-   - `evaluate/shadow_pilot.py`: Evaluates lead time advantages vs. standard rule-based PAR30 alerts.
+   - `evaluate/evaluate_model.py`: Generates confusion matrices and Precision-Recall metrics on a centre-grouped holdout split (GroupShuffleSplit by village centre).
+   - `evaluate/shadow_pilot.py`: Compares EWS flags against the rule-based PAR30 benchmark; empirical lead-time measurement awaits longitudinal multi-snapshot partner data.
 
 ---
 

@@ -1,11 +1,11 @@
 """
 M3 EWS — Early Warning Distress Model Training
 ===============================================
-Trains an Early Warning System (EWS) model to predict microfinance loan distress
-(approaching PAR30 default) 30 to 60 days in advance.
+Trains an Early Warning System (EWS) model to flag microfinance loan distress
+(approaching PAR30 default) ahead of reactive PAR30 delinquency triggers.
 
 Key design:
-- Temporal cohort split (Train -> Validation -> Test)
+- Centre-grouped split (GroupShuffleSplit by village centre: Train -> Validation -> Test)
 - Minority class weighting (distress is ~10-15% of portfolio)
 - Threshold optimization on Validation PR curve
 - Model artifact export with metadata & feature importances
