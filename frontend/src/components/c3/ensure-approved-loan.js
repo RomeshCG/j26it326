@@ -1,19 +1,22 @@
 /**
- * Push a local/wizard application into M3 DB:
- * borrower → application → submit → approve → loan (pending_disbursement).
- * Used by the loan-officer disbursement screen so the demo works without Bruno.
+ * M3 Application submission & approval verification helpers.
+ *
+ * Maker-checker rule: loan officers submit applications for Branch Manager
+ * review; disbursement MUST NEVER auto-approve an application.
  */
 
 import { fetchTenantBranches } from "@/lib/api"
 import {
-  approveApplication,
   createApplication,
   createBorrower,
   createProduct,
   getBorrowers,
+  getLoans,
   getProducts,
   submitApplication,
 } from "@/lib/m3-api"
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 function unwrapList(value) {
   if (Array.isArray(value)) return value
@@ -48,7 +51,6 @@ async function ensureProduct() {
   })
 }
 
-/** Last resort if tenant was never seeded — BM seed script is preferred. */
 async function ensureBranchOrThrow(preferredName) {
   const branchRes = await fetchTenantBranches()
   const branch = pickBranch(branchRes?.data ?? branchRes, preferredName)
@@ -80,54 +82,77 @@ async function ensureBorrower(app, branchId) {
 }
 
 /**
- * @param {object} app — disbursement summary (+ optional form fields)
- * @returns {Promise<{ borrowerId, applicationId, loanId, loan }>}
+ * Persists borrower + application in M3 DB and submits it for Branch Manager
+ * approval. Does NOT approve the application.
  */
-export async function ensureApprovedLoan(app) {
+export async function submitApplicationForApproval(app) {
   const amount = Number(app.amount)
   if (!amount || amount <= 0) {
-    throw new Error("Loan amount is required before approve")
+    throw new Error("Loan amount is required before submitting")
   }
 
-  const branch = await ensureBranchOrThrow(app.district)
-
+  const branch = await ensureBranchOrThrow(app.district || app.branch)
   const product = await ensureProduct()
   if (!product?.id) {
     throw new Error("Could not create or load a loan product")
   }
 
   const borrower = await ensureBorrower(app, branch.id)
-  const termMonths = Math.max(1, Number(app.tenure) || 12)
+  const termMonths = Math.max(1, Number(app.tenure || app.terms) || 12)
 
-  const application = await createApplication({
-    branchId: branch.id,
-    productId: product.id,
-    applicationType: "individual",
-    borrowerId: borrower.id,
-    requestedAmount: amount,
-    requestedTermMonths: termMonths,
-    purpose: app.product || "Consumer loan",
-    purposeDetail: app.purpose || undefined,
-  })
+  let applicationId = UUID_RE.test(String(app.applicationId || "")) ? app.applicationId : null
 
-  await submitApplication(application.id)
-
-  const approved = await approveApplication(application.id, {
-    approvedAmount: amount,
-    termMonths,
-    decisionNotes: "Approved after M1 risk review (loan officer UI)",
-  })
-
-  // m3-api unwraps { data }; shape is { application, loan, scheduleCount }
-  const loan = approved?.loan
-  if (!loan?.id) {
-    throw new Error("Approve succeeded but no loan id was returned")
+  if (!applicationId) {
+    const created = await createApplication({
+      branchId: branch.id,
+      productId: product.id,
+      applicationType: app.applicationType === "group" ? "group" : "individual",
+      borrowerId: borrower.id,
+      requestedAmount: amount,
+      requestedTermMonths: termMonths,
+      purpose: app.product || "Consumer loan",
+      purposeDetail: app.purpose || undefined,
+    })
+    applicationId = created?.id
   }
+
+  if (!applicationId) {
+    throw new Error("Application creation did not return an ID")
+  }
+
+  await submitApplication(applicationId)
 
   return {
     borrowerId: borrower.id,
-    applicationId: application.id,
-    loanId: loan.id,
-    loan,
+    applicationId,
+    status: "submitted",
+  }
+}
+
+/**
+ * Looks up whether a Branch Manager has already approved this application and
+ * created a pending_disbursement loan. Never auto-approves.
+ */
+export async function ensureApprovedLoan(app) {
+  const pendingLoans = unwrapList(await getLoans({ status: "pending_disbursement" }))
+
+  const matchedLoan = pendingLoans.find((loan) => {
+    if (app.loanId && loan.id === app.loanId) return true
+    if (app.applicationId && loan.applicationId === app.applicationId) return true
+    if (app.borrowerId && loan.borrowerId === app.borrowerId) return true
+    return false
+  })
+
+  if (!matchedLoan?.id) {
+    throw new Error(
+      "This application has not been approved by a Branch Manager yet. Submit the application and wait for Branch Manager approval before disbursing."
+    )
+  }
+
+  return {
+    borrowerId: matchedLoan.borrowerId,
+    applicationId: matchedLoan.applicationId,
+    loanId: matchedLoan.id,
+    loan: matchedLoan,
   }
 }
