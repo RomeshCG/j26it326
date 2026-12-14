@@ -59,8 +59,11 @@ def main():
     df["ews_score"] = probs
     df["ews_flagged"] = (probs >= threshold).astype(int)
 
-    # Conventional PAR30 benchmark: only flags loans after arrears reach 30+ days
-    df["par30_flagged"] = ((df["avg_days_late_3m"] >= 18) | (df["days_since_last_payment"] >= 30)).astype(int)
+    # True DPD baseline when available: flags loans with >= 30 days past due
+    if "dpd" in df.columns:
+        df["par30_flagged"] = (df["dpd"] >= 30).astype(int)
+    else:
+        df["par30_flagged"] = ((df["avg_days_late_3m"] >= 18) | (df["days_since_last_payment"] >= 30)).astype(int)
     df["actual_default"] = df["distress_label"]
 
     # Comparative analysis

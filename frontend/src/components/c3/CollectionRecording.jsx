@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react"
+import { useState } from "react"
 import {
   AlertTriangle,
   ArrowLeft,
@@ -42,14 +42,11 @@ export default function CollectionRecording({
   const [amount, setAmount] = useState(stop?.amountDue ? String(stop.amountDue) : "")
   const [notes, setNotes] = useState("")
   const [receipt, setReceipt] = useState(null)
+  const [submitError, setSubmitError] = useState(null)
   const [generating, setGenerating] = useState(false)
-  const [offlineCount, setOfflineCount] = useState(0)
+  const [offlineCount, setOfflineCount] = useState(() => getOfflineCollections().length)
   const [syncing, setSyncing] = useState(false)
   const [syncMessage, setSyncMessage] = useState(null)
-
-  useEffect(() => {
-    setOfflineCount(getOfflineCollections().length)
-  }, [])
 
   async function handleSyncOffline() {
     setSyncing(true)
@@ -57,7 +54,13 @@ export default function CollectionRecording({
     try {
       const res = await syncOfflineCollections()
       setOfflineCount(getOfflineCollections().length)
-      setSyncMessage(`Synced ${res?.synced ?? 0} entries successfully!`)
+      const synced = res?.synced ?? 0
+      const failed = res?.failed ?? 0
+      setSyncMessage(
+        failed > 0
+          ? `Synced ${synced} entr${synced === 1 ? "y" : "ies"}; ${failed} failed and remain queued.`
+          : `Synced ${synced} entr${synced === 1 ? "y" : "ies"} successfully!`
+      )
       setTimeout(() => setSyncMessage(null), 4000)
     } catch (err) {
       setSyncMessage(err.message || "Failed to sync offline queue")
@@ -84,6 +87,7 @@ export default function CollectionRecording({
   async function handleGenerate() {
     if (!canGenerate) return
     setGenerating(true)
+    setSubmitError(null)
 
     const finalAmount =
       outcome === "received"
@@ -107,11 +111,17 @@ export default function CollectionRecording({
       ? stop.loanId
       : isUuid(stop?.id)
         ? stop.id
-        : "00000000-0000-4000-8000-000000000001"
+        : null
 
-    const targetScheduleId = isUuid(stop?.scheduleId)
-      ? stop.scheduleId
-      : "00000000-0000-4000-8000-000000000001"
+    const targetScheduleId = isUuid(stop?.scheduleId) ? stop.scheduleId : null
+
+    if (!targetLoanId || !targetScheduleId) {
+      setSubmitError(
+        "Cannot record collection: this stop is missing a valid loan or repayment schedule ID."
+      )
+      setGenerating(false)
+      return
+    }
 
     try {
       const res = await recordCollection({
@@ -124,20 +134,22 @@ export default function CollectionRecording({
       })
 
       setReceipt({
-        id: res?.receiptNumber || res?.id || `RCP-${Date.now().toString().slice(-6)}`,
+        id:
+          res?.receipt?.receiptNumber ||
+          res?.receiptNumber ||
+          res?.collection?.id ||
+          res?.localId ||
+          res?.id,
         outcome,
         amount: finalAmount,
         notes: notes.trim(),
         offline: Boolean(res?.offline),
       })
-    } catch {
-      setReceipt({
-        id: `RCP-${Date.now().toString().slice(-6)}`,
-        outcome,
-        amount: finalAmount,
-        notes: notes.trim(),
-        offline: true,
-      })
+    } catch (err) {
+      setReceipt(null)
+      setSubmitError(
+        err?.message || "Failed to record collection. Please verify the loan details and retry."
+      )
     } finally {
       setGenerating(false)
       setOfflineCount(getOfflineCollections().length)
@@ -324,6 +336,13 @@ export default function CollectionRecording({
             </div>
           ) : null}
 
+          {submitError ? (
+            <div className="rounded-xl border border-destructive/40 bg-destructive/10 p-3.5 text-sm text-destructive">
+              <p className="font-medium">Collection not recorded</p>
+              <p className="mt-1 text-xs">{submitError}</p>
+            </div>
+          ) : null}
+
           {receipt ? (
             <div className="rounded-xl border border-border bg-muted/60 p-4">
               <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -364,6 +383,13 @@ export default function CollectionRecording({
                 Next
                 <ChevronRight />
               </Button>
+            </div>
+          ) : null}
+
+          {submitError ? (
+            <div className="rounded-xl border border-destructive/40 bg-destructive/10 p-3.5 text-sm text-destructive">
+              <p className="font-medium">Collection not recorded</p>
+              <p className="mt-1 text-xs">{submitError}</p>
             </div>
           ) : null}
 

@@ -1,10 +1,10 @@
 {
   "study_period": "Unseen Test Center Cohort (PAR Real Data)",
-  "cohort_size": 1113,
-  "actual_defaults": 392,
-  "ews_detection_rate": 0.9337,
-  "par30_detection_rate": 0.3393,
-  "early_advance_detections": 237,
+  "cohort_size": 1087,
+  "actual_defaults": 32,
+  "ews_detection_rate": 1.0,
+  "par30_detection_rate": 1.0,
+  "early_advance_detections": 0,
   "average_lead_time_days": "Pending longitudinal snapshots",
-  "principal_at_risk_flagged_lkr": 13441758.65
+  "principal_at_risk_flagged_lkr": 0.0
 }

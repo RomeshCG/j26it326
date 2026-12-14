@@ -32,9 +32,22 @@ const ScoresQuerySchema = z.object({
   riskBand: z.enum(["low", "medium", "watch", "high", "critical"]).optional(),
 })
 
+export const INTERVENTION_OUTCOMES = [
+  "cured",
+  "promise",
+  "restructured",
+  "no_change",
+] as const
+
 const InterventionSchema = z.object({
   actionTaken: z.string().min(1, "Action taken is required").max(1000),
-  outcome: z.string().max(1000).optional(),
+  outcome: z.preprocess(
+    (val) => (typeof val === "string" ? val.trim().toLowerCase().replace(/\s+/g, "_") : val),
+    z.enum(INTERVENTION_OUTCOMES, {
+      error: "Outcome must be one of: cured, promise, restructured, no_change",
+    })
+  ),
+  notes: z.string().max(1000).optional(),
   resolveAlert: z.boolean().optional().default(false),
 })
 
