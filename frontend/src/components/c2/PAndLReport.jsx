@@ -48,7 +48,7 @@ const EXPENSE_CATEGORIES = [
     "Utilities",
 ]
 
-const CURRENCY = "USD"
+const CURRENCY = "LKR"
 
 // ─────────────────────────────────────────────────────────────
 // INITIAL MOCK TRANSACTIONS
@@ -97,9 +97,9 @@ const INITIAL_TRANSACTIONS = [
 // ─────────────────────────────────────────────────────────────
 
 function fmt(amount) {
-    return new Intl.NumberFormat("en-US", {
+    return new Intl.NumberFormat("en-LK", {
         style: "currency",
-        currency: "USD",
+        currency: CURRENCY,
         minimumFractionDigits: 0,
         maximumFractionDigits: 0,
     }).format(Math.abs(amount))
@@ -385,7 +385,7 @@ function AddTransactionModal({ open, onClose, onAdd }) {
                     <div className="grid grid-cols-2 gap-3">
                         <div>
                             <label className="block text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1.5">
-                                Amount (USD) <span className="text-red-400">*</span>
+                                Amount (LKR) <span className="text-red-400">*</span>
                             </label>
                             <input
                                 type="number"

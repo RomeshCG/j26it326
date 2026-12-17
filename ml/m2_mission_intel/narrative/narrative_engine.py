@@ -121,23 +121,27 @@ def generate_grounded_narrative(
     social_text_parts = []
     for t in adverse_trends:
         if "loan_size" not in t.get("indicator", ""):
+            verb = "rose" if float(t.get("current", 0)) > float(t.get("baseline", 0)) else "fell"
             social_text_parts.append(
-                f"{t.get('label')} fell from baseline {t.get('baseline'):.1%} to {t.get('current'):.1%} ({t.get('relativeChange'):+.1%})"
+                f"{t.get('label')} {verb} from baseline {t.get('baseline'):.1%} to {t.get('current'):.1%} ({t.get('relativeChange'):+.1%})"
             )
     social_summary = (
-        "Social outreach has experienced contraction: " + "; ".join(social_text_parts) + "."
+        "Social outreach has weakened: " + "; ".join(social_text_parts) + "."
         if social_text_parts
         else "Social inclusion indicators remain stable relative to the 3-month baseline."
     )
 
     # Trade-off analysis
     if state == "alert" or severity in ("ALERT", "CRITICAL"):
+        # Only claim a shift to larger loans when average loan size actually grew.
+        larger_loans = bool(avg_loan_trend) and float(avg_loan_trend.get("relativeChange", 0)) > 0
+        cohorts = [t.get("label", "") for t in primary_adverse if "loan_size" not in t.get("indicator", "")]
         tradeoff = (
-            f"The institution is exhibiting classical commercialization trade-offs: operational focus "
-            f"has pivoted towards larger, more commercially profitable credit facilities, while core vulnerable cohorts "
-            f"({', '.join([t.get('label', '') for t in primary_adverse if 'loan_size' not in t.get('indicator', '')])}) "
-            f"face disproportionate exclusion."
+            "The institution shows a commercialization trade-off: operational focus has moved towards larger loans"
+            if larger_loans
+            else "The institution's social mission indicators have moved past the alert threshold"
         )
+        tradeoff += f", while outreach to {', '.join(cohorts)} has weakened." if cohorts else "."
     else:
         tradeoff = (
             "The balance between commercial sustainability and social outreach is currently healthy, "

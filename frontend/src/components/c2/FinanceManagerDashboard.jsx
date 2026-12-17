@@ -13,20 +13,23 @@ import {
 } from "@/components/ui/card"
 
 import { FinanceReportLinks } from "./BalanceSheetReport"
-import { formatLkrMillions, FINANCE_SUMMARY, MISSION_DRIFT } from "./mock-data"
+import { formatLkrMillions } from "./mock-data"
+import DataUnavailable from "./DataUnavailable"
 import { fetchFinanceDashboard } from "@/lib/m2-api"
 
 export default function FinanceManagerDashboard() {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(null)
 
   const loadData = async () => {
     try {
       setLoading(true)
+      setError(null)
       const res = await fetchFinanceDashboard()
       setData(res)
     } catch (err) {
-      console.warn("Using mock fallback for Finance Dashboard:", err)
+      setError(err.message || "Finance dashboard request failed")
     } finally {
       setLoading(false)
     }
@@ -36,10 +39,14 @@ export default function FinanceManagerDashboard() {
     loadData()
   }, [])
 
-  const summary = data?.summary || FINANCE_SUMMARY
-  const mdi = data?.mdi || MISSION_DRIFT.dashboard
-  const isAlert = data ? mdi?.state === "alert" : false
-  const period = data?.asOf ? `As of ${data.asOf}` : "Reporting period · Aug 2026"
+  if (!data) {
+    return <DataUnavailable title="Finance dashboard" loading={loading} error={error} onRetry={loadData} />
+  }
+
+  const summary = data.summary ?? {}
+  const mdi = data.mdi
+  const isAlert = mdi?.state === "alert"
+  const period = data.asOf ? `As of ${data.asOf}` : "No reporting date"
 
   const summaryCards = [
     { label: "Cash position", value: formatLkrMillions(summary.cashPosition), icon: Wallet },
@@ -116,7 +123,7 @@ export default function FinanceManagerDashboard() {
             <div>
               <CardTitle className="text-base font-semibold">Mission drift snapshot</CardTitle>
               <CardDescription>
-                MDI {mdi?.mdi ?? mdi?.score ?? 72} · {isAlert ? "Drift Alert" : (mdi?.status || "Normal")} — early warning when commercial metrics diverge from social mission
+                MDI {mdi?.mdi ?? mdi?.score ?? "not available"} · {!mdi ? "No MDI score yet" : isAlert ? "Drift Alert" : "Normal"} — early warning when commercial metrics diverge from social mission
               </CardDescription>
             </div>
             <Button asChild variant="outline" size="sm" className="cursor-pointer">

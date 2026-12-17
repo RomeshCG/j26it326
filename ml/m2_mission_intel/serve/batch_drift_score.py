@@ -72,7 +72,10 @@ def score_institution_and_branches(
     threshold = float(merged.iloc[-1]["threshold"])
 
     # 3. MDI Retrospective Result
-    recent_history = merged[["female", "poverty", "rural", "low_income", "new_to_banking", "dropout", "avg_loan_size"]]
+    # Use the full social + KPI history: the MDI file starts later, and joining on it moved
+    # the baseline window forward (briefing showed 19.3 while mdi_monthly had 22.4).
+    full_history = soc_df.merge(kpi_df, on="month").sort_values("month").reset_index(drop=True)
+    recent_history = full_history[["female", "poverty", "rural", "low_income", "new_to_banking", "dropout", "avg_loan_size"]]
     mdi_res = compute_mdi(recent_history, settings)
     mdi_res["month"] = latest_month
     mdi_res["threshold"] = threshold

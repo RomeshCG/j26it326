@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/card"
 
 import { fetchMissionDriftDashboard } from "@/lib/m2-api"
-import { MISSION_DRIFT } from "./mock-data"
+import DataUnavailable from "./DataUnavailable"
 
 function MetricRow({ label, change, positiveIsGood = false, adverse = false }) {
   // If adverse is explicitly provided from MDI calculation, use it. Otherwise use positiveIsGood rule
@@ -35,17 +35,16 @@ function MetricRow({ label, change, positiveIsGood = false, adverse = false }) {
 export default function MissionDriftDashboard() {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
-  const [useFallback, setUseFallback] = useState(false)
+  const [error, setError] = useState(null)
 
   const loadDashboard = async () => {
     try {
       setLoading(true)
       const res = await fetchMissionDriftDashboard()
       setData(res)
-      setUseFallback(false)
+      setError(null)
     } catch (err) {
-      console.warn("Using mock fallback for Mission Drift Dashboard:", err)
-      setUseFallback(true)
+      setError(err.message || "Mission drift request failed")
     } finally {
       setLoading(false)
     }
@@ -55,13 +54,16 @@ export default function MissionDriftDashboard() {
     loadDashboard()
   }, [])
 
-  // Live data or fallback
-  const mdiScore = data ? data.mdi : MISSION_DRIFT.dashboard.mdi
-  const isAlert = data ? data.state === "alert" : false
+  if (!data) {
+    return <DataUnavailable title="Mission drift dashboard" loading={loading} error={error} onRetry={loadDashboard} />
+  }
+
+  const mdiScore = data.mdi
+  const isAlert = data.state === "alert"
   const statusLabel = isAlert ? "Alert (Drift Detected)" : "Normal"
-  const dataSource = data?.dataSource || "mock"
-  const finMetrics = data?.financialPerformance || MISSION_DRIFT.financialPerformance
-  const socMetrics = data?.socialPerformance || MISSION_DRIFT.socialPerformance
+  const dataSource = data.dataSource || "live"
+  const finMetrics = data.financialPerformance ?? []
+  const socMetrics = data.socialPerformance ?? []
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-8">

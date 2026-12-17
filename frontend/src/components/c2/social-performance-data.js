@@ -203,12 +203,3 @@ export const SOCIAL_INDICATORS = [
     trend: "Declining (positive)",
   },
 ]
-
-export const MDI_FORMULA_BREAKDOWN = SOCIAL_INDICATORS.map((ind) => ({
-  id: ind.id,
-  name: ind.name,
-  weight: ind.mdiWeight,
-  trend: ind.mdiTrend,
-  contribution: ind.mdiContribution,
-  isPositive: ind.mdiContribution >= 0,
-}))

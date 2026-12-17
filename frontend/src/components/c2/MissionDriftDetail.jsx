@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/card"
 
 import { fetchLatestMdi, fetchMdiHistory } from "@/lib/m2-api"
-import { MISSION_DRIFT } from "./mock-data"
+import DataUnavailable from "./DataUnavailable"
 
 function MdiTrendChart({ series, threshold = 20 }) {
   const width = 460
@@ -74,12 +74,17 @@ export default function MissionDriftDetail() {
   const [latest, setLatest] = useState(null)
   const [history, setHistory] = useState([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(null)
 
   const loadData = async () => {
     try {
       setLoading(true)
+      setError(null)
       const [latestRes, historyRes] = await Promise.all([
-        fetchLatestMdi().catch(() => null),
+        fetchLatestMdi().catch((e) => {
+          setError(e.message || "MDI request failed")
+          return null
+        }),
         fetchMdiHistory().catch(() => null),
       ])
 
@@ -93,7 +98,7 @@ export default function MissionDriftDetail() {
         setHistory(trend)
       }
     } catch (err) {
-      console.warn("Failed to load live MDI detail:", err)
+      setError(err.message || "MDI request failed")
     } finally {
       setLoading(false)
     }
@@ -103,12 +108,16 @@ export default function MissionDriftDetail() {
     loadData()
   }, [])
 
-  const currentMdi = latest?.mdi ?? MISSION_DRIFT.detail.currentMdi
-  const isAlert = latest ? latest.state === "alert" : false
-  const velocity = latest?.changeVelocity !== null && latest?.changeVelocity !== undefined ? latest.changeVelocity : MISSION_DRIFT.detail.changeVelocity
-  const trends = latest?.contributingTrends || []
+  if (!latest) {
+    return <DataUnavailable title="Mission drift detail" loading={loading} error={error} onRetry={loadData} />
+  }
 
-  const chartSeries = history.length > 0 ? history : MISSION_DRIFT.detail.historicalTrend
+  const currentMdi = latest.mdi
+  const isAlert = latest.state === "alert"
+  const velocity = latest.changeVelocity ?? 0
+  const trends = latest.contributingTrends || []
+
+  const chartSeries = history
 
   return (
     <div className="mx-auto w-full max-w-4xl space-y-6 px-4 py-8">
@@ -217,7 +226,7 @@ export default function MissionDriftDetail() {
               ))}
             </div>
           ) : (
-            <p className="text-sm leading-relaxed text-foreground/90">{MISSION_DRIFT.detail.insight}</p>
+            <p className="text-sm leading-relaxed text-foreground/90">No indicator is adding to drift in this period.</p>
           )}
         </CardContent>
       </Card>
