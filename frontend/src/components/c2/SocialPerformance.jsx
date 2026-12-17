@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from "react"
+import React, { useState, useCallback, useEffect } from "react"
 import { Link } from "react-router-dom"
 import {
     TrendingUp,
@@ -25,8 +25,8 @@ import {
     CardTitle,
 } from "@/components/ui/card"
 
+import { fetchLatestMdi } from "@/lib/m2-api"
 import {
-    MDI_FORMULA_BREAKDOWN,
     MONTHS_12,
     SOCIAL_DASHBOARD_METRICS,
     SOCIAL_INDICATORS,
@@ -433,8 +433,32 @@ function BranchPerformanceBars({ indicator }) {
 // MDI FORMULA BREAKDOWN TABLE
 // ─────────────────────────────────────────────────────────────
 
+// Only used to highlight the indicator selected above in the table.
+const SELECTED_TO_INDICATOR = {
+    low_income_clients: "low_income",
+    rural_borrowers: "rural",
+    female_borrower_ratio: "female",
+    poverty_proxy_score: "poverty",
+    client_dropout_rate: "dropout",
+}
+
+// Reads the latest MDI from the API: weights come from mdi_settings.toml (7 indicators).
+// Positive contribution = adverse (adds to drift), negative = favourable.
 function MdiFormulaBreakdown({ selectedId }) {
-    const maxAbs = Math.max(...MDI_FORMULA_BREAKDOWN.map((r) => Math.abs(r.contribution)))
+    const [mdi, setMdi] = useState(null)
+    const [error, setError] = useState(null)
+    useEffect(() => {
+        fetchLatestMdi().then(setMdi).catch((e) => setError(e.message || "Could not load the MDI"))
+    }, [])
+
+    if (error) {
+        return <p className="text-sm text-red-500">MDI breakdown unavailable: {error}</p>
+    }
+    if (!mdi) {
+        return <p className="text-sm text-muted-foreground">Loading MDI breakdown…</p>
+    }
+    const rows = mdi.contributingTrends ?? []
+    const maxAbs = Math.max(...rows.map((r) => Math.abs(r.contribution)), 0.001)
 
     return (
         <div className="space-y-3">
@@ -463,40 +487,41 @@ function MdiFormulaBreakdown({ selectedId }) {
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
-                        {MDI_FORMULA_BREAKDOWN.map((row) => {
+                        {rows.map((row) => {
                             const pct = Math.round((Math.abs(row.contribution) / maxAbs) * 100)
-                            const isActive = row.id === selectedId
+                            const isActive = row.indicator === SELECTED_TO_INDICATOR[selectedId]
+                            const adverse = row.contribution > 0
                             return (
                                 <tr
-                                    key={row.id}
+                                    key={row.indicator}
                                     className={`transition-colors ${isActive ? "bg-emerald-500/5" : "hover:bg-muted/10"}`}
                                 >
                                     <td className="px-4 py-3 font-medium text-foreground">
                                         {isActive && (
                                             <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 mr-2 mb-0.5" />
                                         )}
-                                        {row.name}
+                                        {row.label}
                                     </td>
                                     <td className="px-4 py-3 text-right tabular-nums text-muted-foreground">
                                         {row.weight.toFixed(2)}
                                     </td>
                                     <td className="px-4 py-3 text-right tabular-nums text-muted-foreground">
-                                        {row.trend >= 0 ? "+" : ""}
-                                        {row.trend.toFixed(3)}
+                                        {row.relativeChange >= 0 ? "+" : ""}
+                                        {(row.relativeChange * 100).toFixed(1)}%
                                     </td>
                                     <td
-                                        className={`px-4 py-3 text-right tabular-nums font-semibold ${row.isPositive
-                                            ? "text-emerald-600 dark:text-emerald-400"
-                                            : "text-amber-600 dark:text-amber-400"
+                                        className={`px-4 py-3 text-right tabular-nums font-semibold ${adverse
+                                            ? "text-amber-600 dark:text-amber-400"
+                                            : "text-emerald-600 dark:text-emerald-400"
                                             }`}
                                     >
-                                        {row.isPositive ? "+" : ""}
-                                        {row.contribution}
+                                        {adverse ? "+" : ""}
+                                        {row.contribution.toFixed(2)}
                                     </td>
                                     <td className="px-4 py-3">
                                         <div className="h-1.5 w-full rounded-full bg-muted/40 overflow-hidden">
                                             <div
-                                                className={`h-full rounded-full ${row.isPositive ? "bg-emerald-500" : "bg-amber-500"}`}
+                                                className={`h-full rounded-full ${adverse ? "bg-amber-500" : "bg-emerald-500"}`}
                                                 style={{ width: `${pct}%` }}
                                             />
                                         </div>
@@ -511,7 +536,7 @@ function MdiFormulaBreakdown({ selectedId }) {
                                 Current MDI Score
                             </td>
                             <td className="px-4 py-3 text-right font-bold text-xl text-foreground tabular-nums">
-                                {SOCIAL_SUMMARY.mdi}
+                                {mdi.mdi?.toFixed(1)}
                             </td>
                             <td className="px-4 py-3" />
                         </tr>
@@ -519,7 +544,7 @@ function MdiFormulaBreakdown({ selectedId }) {
                 </table>
             </div>
             <p className="text-[10px] text-muted-foreground">
-                Weights and contributions reflect the current mission drift model for this reporting period.
+                Period {mdi.period?.slice(0, 7)} · source: {mdi.dataSource}. Positive contribution adds to drift.
             </p>
         </div>
     )
