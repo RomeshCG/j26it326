@@ -80,6 +80,7 @@ backend/eval-results/**
 internalDocs/
 .cursor/
 docs/code-review/
+docs/Proposal Reports/
 
 # M2 private partner data (PAR extracts, raw Excel)
 ml/**/data/private/**

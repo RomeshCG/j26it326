@@ -9,10 +9,10 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 
-import { getAiRecommendation } from "./mock-data"
+import { getAiRecommendation } from "./report-helpers"
 
-export default function AiRecommendationCard({ report, trustStatus }) {
-  const recommendation = getAiRecommendation(report, trustStatus)
+export default function AiRecommendationCard({ report }) {
+  const recommendation = getAiRecommendation(report)
 
   return (
     <Card className="rounded-xl border bg-card shadow-sm">
@@ -56,12 +56,10 @@ export default function AiRecommendationCard({ report, trustStatus }) {
           </div>
           <div className="rounded-lg border bg-muted/30 p-3">
             <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              {recommendation.confidence != null ? "Confidence" : "Reliability"}
+              Reliability
             </p>
             <p className="mt-1 text-xl font-semibold tabular-nums">
-              {recommendation.confidence != null
-                ? `${recommendation.confidence}%`
-                : recommendation.reliability === "reduced"
+              {recommendation.reliability === "reduced"
                   ? "Reduced"
                   : recommendation.reliability === "normal"
                     ? "Normal"

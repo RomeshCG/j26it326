@@ -3,6 +3,7 @@
 Run from ml/:  python m1_credit_risk/tests/test_overdue.py   (or pytest)
 """
 
+import json
 import sys
 from pathlib import Path
 
@@ -16,7 +17,7 @@ sys.path.insert(0, str(ROOT / "train"))
 from features.schema import (  # noqa: E402
     LEAKY_COLUMNS, V2_FEATURES, add_overdue_label, add_v2_features, overdue_band, prepare_xy_v2,
 )
-from train_xgb import build_pipeline  # noqa: E402
+from train_xgb import best_f1_threshold, build_pipeline, threshold_report  # noqa: E402
 
 
 def fake(n=300):
@@ -56,6 +57,41 @@ def test_pipeline_fits_and_predicts_probabilities():
 
 def test_bands():
     assert [overdue_band(p) for p in (0.1, 0.5, 0.9)] == ["low", "medium", "high"]
+
+
+def test_best_f1_threshold_separates_clean_scores():
+    y = np.array([0, 0, 0, 1, 1, 1])
+    t = best_f1_threshold(y, np.array([0.1, 0.2, 0.3, 0.7, 0.8, 0.9]))
+    assert 0.3 < t <= 0.7
+
+
+def test_threshold_report_on_fake_data():
+    df = add_overdue_label(fake(600))
+    df["center"] = np.arange(len(df)) % 30
+    x, y = prepare_xy_v2(df)
+    r = threshold_report(x, y, df["center"], "lr")
+    cm = r["confusion_matrix"]
+    assert cm["tn"] + cm["fp"] + cm["fn"] + cm["tp"] == len(df)
+    assert len(r["threshold_per_fold"]) == 5 and 0 < r["deploy_threshold"] < 1
+
+
+def test_case_bank_mix_and_no_duplicates():
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from build_case_bank import build
+    rng = np.random.default_rng(1)
+    df = fake(3000)
+    # a learnable signal with some noise, so there are confident cases the model gets wrong
+    df["age"] = np.where((df["branch"] == "A") ^ (rng.random(len(df)) < 0.1), 5.0, 0.0)
+    df = add_overdue_label(df)
+    df["contract_amount"] = rng.integers(20, 400, len(df)) * 500.0  # enough distinct terms
+    df["center"] = np.arange(len(df)) % 50
+    df = add_v2_features(df)
+    cases = build(df, per_rec=4, wrong_per_rec=1)
+    assert len(cases) == 8 and sum(not c["ai_correct"] for c in cases) == 2
+    assert len({json.dumps(c["features"], sort_keys=True) for c in cases}) == 8
+    for c in cases:
+        right = (c["recommendation"] == "approve") != c["actual_overdue"]
+        assert c["ai_correct"] == right
 
 
 if __name__ == "__main__":

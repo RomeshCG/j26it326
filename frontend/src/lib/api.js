@@ -420,3 +420,21 @@ export async function fetchOverrideRates(params = {}) {
   return await apiRequest(endpoint)
 }
 
+
+/** M1 reliance study: case bank without outcomes. GET /api/risk/study/cases */
+export async function getStudyCases() {
+  return apiRequest("/api/risk/study/cases")
+}
+
+/**
+ * M1 reliance study answer. POST /api/risk/study/decisions
+ * @param {{ caseId: string, decision: 'accept' | 'override', reasoning?: string, explanationMode?: string }} body
+ */
+export async function saveStudyDecision(body) {
+  return apiRequest("/api/risk/study/decisions", { method: "POST", body: JSON.stringify(body) })
+}
+
+/** M1 reliance status and the explanation style it selects. GET /api/risk/officer-profile */
+export async function getOfficerProfile() {
+  return apiRequest("/api/risk/officer-profile")
+}

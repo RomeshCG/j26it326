@@ -15,8 +15,6 @@ import { Textarea } from "@/components/ui/textarea"
 
 import { saveRiskDecision } from "@/lib/api"
 
-import { recordDecision } from "./decision-log"
-import { getAiRecommendation } from "./mock-data"
 
 const DECISION_LABELS = {
   approve: "APPROVE",
@@ -36,7 +34,7 @@ function toApiDecision(officerDecision, apiRecommendation) {
 
 export default function OfficerDecisionPanel({
   report,
-  trustStatus,
+  explanationStyleId,
   decision,
   onDecisionChange,
   reasoning,
@@ -50,7 +48,6 @@ export default function OfficerDecisionPanel({
   const [submitError, setSubmitError] = useState(null)
   const [savedViaApi, setSavedViaApi] = useState(false)
 
-  const recommendation = getAiRecommendation(report, trustStatus)
   const effectiveDecision = decision ?? preselectDecision ?? null
 
   function selectDecision(next) {
@@ -67,46 +64,28 @@ export default function OfficerDecisionPanel({
     setSubmitting(true)
     setSubmitError(null)
 
-    const localRecord = recordDecision({
-      applicationId: report.applicationId,
-      applicantName: report.applicant.name,
-      applicantNic: report.applicant.nic,
-      aiRecommendation: recommendation.recommendation,
-      aiRisk: recommendation.risk,
-      aiConfidence: recommendation.confidence,
-      officerDecision: DECISION_LABELS[effectiveDecision],
-      officerReasoning: reasoning.trim(),
-      explanationStyle: trustStatus,
-      matchedAi:
-        (effectiveDecision === "approve" && recommendation.recommendation === "APPROVE") ||
-        (effectiveDecision === "reject" && recommendation.recommendation === "REJECT") ||
-        (effectiveDecision === "request-review" && recommendation.recommendation.startsWith("REVIEW")),
-    })
-
+    if (!report.assessmentId) {
+      // Nothing fake is kept: without a stored assessment there is nothing to link the decision to.
+      setSubmitError(
+        "Not saved: this score is not linked to a stored loan application, so the decision cannot be logged."
+      )
+      setSubmitted(true)
+      setSubmitting(false)
+      return
+    }
     try {
-      if (report.assessmentId) {
-        const apiDecision = toApiDecision(effectiveDecision, report.recommendation)
-        const api = await saveRiskDecision({
-          assessmentId: report.assessmentId,
-          decision: apiDecision,
-          reasoning: reasoning.trim(),
-          explanationMode: trustStatus || undefined,
-        })
-        setRecordId(api.decisionId || localRecord.id)
-        setSavedViaApi(true)
-      } else {
-        setRecordId(localRecord.id)
-        setSavedViaApi(false)
-        setSubmitError(
-          "Live assessment was not persisted (no assessmentId). Decision saved locally only."
-        )
-      }
+      const api = await saveRiskDecision({
+        assessmentId: report.assessmentId,
+        decision: toApiDecision(effectiveDecision, report.recommendation),
+        reasoning: reasoning.trim(),
+        // The style the backend chose from this officer's reliance profile.
+        explanationMode: explanationStyleId ? `adaptive:${explanationStyleId}` : undefined,
+      })
+      setRecordId(api.decisionId)
+      setSavedViaApi(true)
       setSubmitted(true)
     } catch (err) {
-      setRecordId(localRecord.id)
-      setSavedViaApi(false)
-      setSubmitError(err?.message || "API save failed; kept a local research log copy.")
-      setSubmitted(true)
+      setSubmitError(`Not saved: ${err?.message || "API error"}. Try again.`)
     } finally {
       setSubmitting(false)
     }
@@ -214,7 +193,7 @@ export default function OfficerDecisionPanel({
                   <span className="font-medium text-foreground">
                     {DECISION_LABELS[effectiveDecision]}
                   </span>{" "}
-                  · {savedViaApi ? "saved to decision_log" : "local research log"}
+                  · {savedViaApi ? "saved to decision_log" : "not saved"}
                 </p>
                 {recordId ? (
                   <p>

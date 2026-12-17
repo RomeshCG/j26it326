@@ -221,6 +221,25 @@ model RelianceProfile {
   @@map("reliance_profiles")
 }
 
+/// M1 reliance study: a past loan with a known outcome, scored by the study model (trained without its
+/// centre). Seeded from ml/m1_credit_risk/artifacts/study_cases.json. Officer answers go to decision_log
+/// (context_type "study_case"). actual_overdue / ai_correct must never be sent to the officer's screen.
+model StudyCase {
+  id             String   @id @default(uuid()) @db.Uuid
+  caseNo         Int      @unique @map("case_no")
+  features       Json
+  overdueProb    Decimal  @map("overdue_prob") @db.Decimal(6, 4)
+  riskBand       String   @map("risk_band")
+  recommendation String // approve | reject
+  topFactors     Json     @map("top_factors")
+  actualOverdue  Boolean  @map("actual_overdue")
+  aiCorrect      Boolean  @map("ai_correct")
+  modelVersion   String   @map("model_version")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@map("study_cases")
+}
+
 model DecisionLog {
   id               String   @id @default(uuid()) @db.Uuid
   userId           String   @map("user_id") @db.Uuid // soft ref -> central.users.id

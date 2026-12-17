@@ -13,15 +13,11 @@ import PlainEnglishExplanation from "./PlainEnglishExplanation"
 import OfficerDecisionPanel from "./OfficerDecisionPanel"
 import RiskAssessmentHero from "./RiskAssessmentHero"
 import ShapContributors from "./ShapContributors"
-import ShapInteractionMatrix from "./ShapInteractionMatrix"
 import { useOfficerExplanationStyle } from "./useOfficerExplanationStyle"
-import { buildRiskReport, getAiRecommendation } from "./mock-data"
+import { getAiRecommendation } from "./report-helpers"
 import { buildAssessFeatures, mapAssessResponseToReport } from "./map-api-report"
 import { buildDisbursementApplication } from "@/components/c3/build-disbursement-application"
-import {
-  buildContextFromM3Application,
-  isUuid,
-} from "./load-application-context"
+import { buildContextFromM3Application, isUuid } from "./load-application-context"
 
 function formatReportDate(isoDate) {
   return new Date(`${isoDate}T00:00:00`).toLocaleDateString("en-LK", {
@@ -58,16 +54,13 @@ export default function RiskReportPage() {
     applicationId: applicationState?.applicationId ?? linkedApplication?.id ?? null,
   }
 
-  const [report, setReport] = useState(() => buildRiskReport(reportContext))
+  const [report, setReport] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
-  const [usedFallback, setUsedFallback] = useState(false)
 
-  const { styleId, setStyleId, trust } = useOfficerExplanationStyle()
+  const { styleId, trust } = useOfficerExplanationStyle()
 
-  const [decision, setDecision] = useState(
-    () => applicationState?.preselectDecision ?? null
-  )
+  const [decision, setDecision] = useState(() => applicationState?.preselectDecision ?? null)
   const [reasoning, setReasoning] = useState("")
   const [adaptiveAction, setAdaptiveAction] = useState(null)
   const evidenceRef = useRef(null)
@@ -79,7 +72,7 @@ export default function RiskReportPage() {
     async function runAssess() {
       setLoading(true)
       setError(null)
-      setUsedFallback(false)
+      setReport(null)
 
       let context = { ...reportContext }
 
@@ -96,20 +89,29 @@ export default function RiskReportPage() {
       }
 
       const { features, assumed } = buildAssessFeatures(context)
-      const loanApplicationId = isUuid(context.applicationId)
-        ? context.applicationId
-        : crypto.randomUUID()
+      if (!features.contract_amount) {
+        setError("This application has no loan amount, so it cannot be scored.")
+        setLoading(false)
+        return
+      }
+      // Only store an assessment against a real M3 application; a made-up id would leave an
+      // assessment that can never be linked to the loan's outcome.
+      const loanApplicationId = isUuid(context.applicationId) ? context.applicationId : null
 
       try {
         let api
-        try {
-          api = await assessRisk({
-            features,
-            persist: true,
-            loanApplicationId,
-          })
-        } catch {
-          // Score still works without DB persist (e.g. demo UUID / DB hiccup).
+        if (loanApplicationId) {
+          try {
+            api = await assessRisk({
+              features,
+              persist: true,
+              loanApplicationId,
+            })
+          } catch {
+            // Score still works without DB persist (unknown application / DB hiccup).
+            api = await assessRisk({ features, persist: false })
+          }
+        } else {
           api = await assessRisk({ features, persist: false })
         }
         if (cancelled) return
@@ -117,13 +119,6 @@ export default function RiskReportPage() {
       } catch (err) {
         if (cancelled) return
         setError(err?.message || "Risk API unavailable")
-        setUsedFallback(true)
-        setReport(
-          buildRiskReport({
-            ...context,
-            loanAmount: features.contract_amount || context.loanAmount,
-          })
-        )
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -143,7 +138,7 @@ export default function RiskReportPage() {
   }
 
   // Accept/override are relative to what the system recommended, not fixed to approve/reject.
-  const systemRecommendation = getAiRecommendation(report, trust.status).recommendation
+  const systemRecommendation = report ? getAiRecommendation(report).recommendation : null
 
   function handleAcceptRecommendation() {
     setAdaptiveAction("accept")
@@ -185,12 +180,10 @@ export default function RiskReportPage() {
           <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
             Risk report
           </p>
-          <h1 className="text-2xl font-semibold tracking-tight">
-            {report.applicant.name}
-          </h1>
+          <h1 className="text-2xl font-semibold tracking-tight">{reportContext.applicant.name}</h1>
           <p className="text-sm text-muted-foreground">
-            NIC {report.applicant.nic} · {formatReportDate(report.applicant.date)}
-            {report.modelVersion ? ` · ${report.modelVersion}` : null}
+            NIC {reportContext.applicant.nic} · {formatReportDate(reportContext.applicant.date)}
+            {report?.modelVersion ? ` · ${report.modelVersion}` : null}
           </p>
         </div>
         <Button
@@ -198,8 +191,8 @@ export default function RiskReportPage() {
           variant="outline"
           onClick={() =>
             navigate(
-              report.applicationId
-                ? `/loan-officer/applications/${report.applicationId}`
+              reportContext.applicationId
+                ? `/loan-officer/applications/${reportContext.applicationId}`
                 : "/loan-officer/borrowers"
             )
           }
@@ -216,80 +209,82 @@ export default function RiskReportPage() {
         </div>
       ) : null}
 
-      {error && usedFallback ? (
-        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-200">
-          Live API unavailable ({error}). Showing offline mock report. Log in with a real
-          JWT, keep the backend on port 4000 and the M1 model service on port 8002.
+      {error ? (
+        <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          No risk report: {error}. Check that the backend (port 4000) and the M1 model service (port
+          8002) are running and that you are logged in.
         </div>
       ) : null}
 
-      {!loading && !usedFallback ? (
-        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-800 dark:text-emerald-200">
-          Live score from POST /api/risk/assess
-          {report.recommendation ? ` · recommendation: ${report.recommendation}` : ""}
-        </div>
+      {report ? (
+        <>
+          {report ? (
+            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-800 dark:text-emerald-200">
+              Live score from POST /api/risk/assess
+              {report.recommendation ? ` · recommendation: ${report.recommendation}` : ""}
+            </div>
+          ) : null}
+
+          {report.assumedFields?.length ? (
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-xs text-amber-800 dark:text-amber-200">
+              Not provided by the application: {report.assumedFields.join(", ").replace(/_/g, " ")}.
+              Missing loan terms use typical PAR values; a missing branch or product is treated as
+              unknown and averaged by the model.
+            </div>
+          ) : null}
+
+          {report.unseenCategories?.length ? (
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-xs text-amber-800 dark:text-amber-200">
+              Reduced reliability: the model was not trained on this{" "}
+              {report.unseenCategories.join(", ").replace(/_/g, " ")}. Its effect is averaged over
+              the values in the partner data, so the system recommends review instead of approve or
+              reject.
+            </div>
+          ) : null}
+
+          {report ? (
+            <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-4 py-2 text-xs text-sky-800 dark:text-sky-200">
+              Prototype (v2): scored from loan terms, branch and product only. Borrower details
+              (income, debts, occupation) are collected but not yet scored; they join in v3 once the
+              expert's numbers are verified.
+            </div>
+          ) : null}
+
+          <RiskAssessmentHero report={report} />
+
+          <PlainEnglishExplanation report={report} />
+
+          <div ref={evidenceRef}>
+            <ShapContributors contributors={report.shapContributors} />
+          </div>
+
+          <AdaptiveExplanation
+            report={report}
+            trust={trust}
+            activeAction={adaptiveAction}
+            onViewEvidence={scrollToEvidence}
+            onAcceptRecommendation={handleAcceptRecommendation}
+            onOverride={handleOverrideFromExplanation}
+          />
+
+          <AiRecommendationCard report={report} />
+
+          <div ref={decisionRef}>
+            <OfficerDecisionPanel
+              report={report}
+              explanationStyleId={styleId}
+              decision={decision}
+              onDecisionChange={setDecision}
+              reasoning={reasoning}
+              onReasoningChange={setReasoning}
+              preselectDecision={applicationState?.preselectDecision}
+              onProceedToDisbursement={
+                report.applicationId ? handleProceedToDisbursement : undefined
+              }
+            />
+          </div>
+        </>
       ) : null}
-
-      {!loading && !usedFallback && report.assumedFields?.length ? (
-        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-xs text-amber-800 dark:text-amber-200">
-          Not provided by the application: {report.assumedFields.join(", ").replace(/_/g, " ")}.
-          Missing loan terms use typical PAR values; a missing branch or product is treated as
-          unknown and averaged by the model.
-        </div>
-      ) : null}
-
-      {!loading && !usedFallback && report.unseenCategories?.length ? (
-        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-xs text-amber-800 dark:text-amber-200">
-          Reduced reliability: the model was not trained on this{" "}
-          {report.unseenCategories.join(", ").replace(/_/g, " ")}. Its effect is averaged over the
-          values in the partner data, so the system recommends review instead of approve or reject.
-        </div>
-      ) : null}
-
-      {!loading && !usedFallback ? (
-        <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-4 py-2 text-xs text-sky-800 dark:text-sky-200">
-          Prototype (v2): scored from loan terms, branch and product only. Borrower details
-          (income, debts, occupation) are collected but not yet scored; they join in v3 once the
-          expert's numbers are verified.
-        </div>
-      ) : null}
-
-      <RiskAssessmentHero report={report} />
-
-      <PlainEnglishExplanation report={report} />
-
-      <div ref={evidenceRef}>
-        <ShapContributors contributors={report.shapContributors} />
-      </div>
-
-      <ShapInteractionMatrix />
-
-      <AdaptiveExplanation
-        report={report}
-        styleId={styleId}
-        onStyleChange={setStyleId}
-        activeAction={adaptiveAction}
-        onViewEvidence={scrollToEvidence}
-        onAcceptRecommendation={handleAcceptRecommendation}
-        onOverride={handleOverrideFromExplanation}
-      />
-
-      <AiRecommendationCard report={report} trustStatus={trust.status} />
-
-      <div ref={decisionRef}>
-        <OfficerDecisionPanel
-          report={report}
-          trustStatus={trust.status}
-          decision={decision}
-          onDecisionChange={setDecision}
-          reasoning={reasoning}
-          onReasoningChange={setReasoning}
-          preselectDecision={applicationState?.preselectDecision}
-          onProceedToDisbursement={
-            report.applicationId ? handleProceedToDisbursement : undefined
-          }
-        />
-      </div>
     </div>
   )
 }
