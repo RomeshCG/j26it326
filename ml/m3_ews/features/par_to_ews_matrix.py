@@ -63,10 +63,9 @@ from typing import Any
 
 # ── Column name constants (PAR CSV) ──────────────────────────────────────────
 
-# Core features needed for EWS matrix
+# Core features needed for EWS matrix (repayment_on_time_rate_6m dropped: was identical to 3m)
 EWS_FEATURES = [
     "repayment_on_time_rate_3m",
-    "repayment_on_time_rate_6m",
     "avg_days_late_3m",
     "consecutive_missed",
     "partial_payment_rate",
@@ -81,6 +80,7 @@ EWS_FEATURES = [
     "is_new_to_banking",
     "term_completion_pct",
     "distress_label",
+    "dpd",           # true days past due for PAR30 baseline evaluation (never a model feature)
     "center",
     "branch",
     "disb_date",
@@ -189,9 +189,8 @@ def map_par_row_to_ews(row: dict) -> dict:
     else:
         distress = 1 if arrears_days >= 30 else 0
 
-    # 6. Repayment behavior metrics (honest non-leaky pre-default features)
+    # 6. Repayment behavior metrics (single on-time rate; duplicate repay_6m dropped)
     repay_3m = _clamp(paid_pct)
-    repay_6m = _clamp(paid_pct)
 
     # Average days late estimated from friction (1 - paid_pct)
     avg_days_late_3m = min(20.0, max(0.0, (1.0 - paid_pct) * 20.0))
@@ -237,7 +236,6 @@ def map_par_row_to_ews(row: dict) -> dict:
 
     return {
         "repayment_on_time_rate_3m": round(repay_3m, 4),
-        "repayment_on_time_rate_6m": round(repay_6m, 4),
         "avg_days_late_3m":          round(avg_days_late_3m, 2),
         "consecutive_missed":        consecutive_missed,
         "partial_payment_rate":      round(partial_pct, 4),
@@ -252,6 +250,7 @@ def map_par_row_to_ews(row: dict) -> dict:
         "is_new_to_banking":         new_to_banking,
         "term_completion_pct":       round(term_completion_pct, 4),
         "distress_label":            distress,
+        "dpd":                       arrears_days,
         "center":                    str(row.get("center", "UNKNOWN")),
         "branch":                    str(row.get("branch", "UNKNOWN")),
         "disb_date":                 str(row.get("disb_date", "")),
@@ -308,7 +307,6 @@ def generate_synthetic_row(distress_rate: float, rng: random.Random) -> dict:
 
     return {
         "repayment_on_time_rate_3m": round(min(1.0, paid_pct + rng.gauss(0, 0.02)), 4),
-        "repayment_on_time_rate_6m": round(paid_pct, 4),
         "avg_days_late_3m":          round(avg_late, 2),
         "consecutive_missed":        arrears_m,
         "partial_payment_rate":      round(partial, 4),
@@ -323,6 +321,10 @@ def generate_synthetic_row(distress_rate: float, rng: random.Random) -> dict:
         "is_new_to_banking":         new_to_banking,
         "term_completion_pct":       round(tcp, 4),
         "distress_label":            int(is_distress),
+        "dpd":                       arrears_d,
+        "center":                    "SYNTHETIC",
+        "branch":                    "SYNTHETIC",
+        "disb_date":                 "",
         "data_source":               "synthetic",
     }
 

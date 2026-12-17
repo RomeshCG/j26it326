@@ -14,7 +14,7 @@ import {
 import { Label } from "@/components/ui/label"
 import { disburseLoan } from "@/lib/m3-api"
 
-import { ensureApprovedLoan } from "./ensure-approved-loan"
+import { ensureApprovedLoan, submitApplicationForApproval } from "./ensure-approved-loan"
 import { formatLkr } from "./mock-data"
 
 const METHODS = ["Cash at branch", "Bank transfer", "Mobile wallet"]
@@ -51,7 +51,30 @@ export default function DisbursementConfirm({ application, onBack, onComplete })
     "LN-DEMO"
   const disbursedOn = new Date().toISOString().slice(0, 10)
 
-  async function handleApprove() {
+  async function handleSubmitForApproval() {
+    setApproving(true)
+    setError(null)
+    setStatusNote(null)
+    try {
+      const result = await submitApplicationForApproval(app)
+      setApp((current) => ({
+        ...current,
+        applicationId: result.applicationId,
+        borrowerId: result.borrowerId,
+        status: "submitted",
+      }))
+      setStatusNote(
+        "Submitted for Branch Manager approval. Once a Branch Manager approves the application, click 'Check approval status' to disburse."
+      )
+    } catch (err) {
+      console.error("Submit for approval failed:", err)
+      setError(err?.message || "Failed to submit application for approval")
+    } finally {
+      setApproving(false)
+    }
+  }
+
+  async function handleCheckApproval() {
     setApproving(true)
     setError(null)
     setStatusNote(null)
@@ -64,16 +87,16 @@ export default function DisbursementConfirm({ application, onBack, onComplete })
         borrowerId: result.borrowerId,
       }))
       setStatusNote(
-        "Approved in M3 — borrower, application, and loan (pending disbursement) are in the database. Confirm disbursement next."
+        "Branch Manager approval verified — loan is pending disbursement. Confirm disbursement next."
       )
     } catch (err) {
-      console.error("Approve failed:", err)
+      console.error("Approval check failed:", err)
       const msg =
         typeof err?.message === "string"
           ? err.message
           : typeof err?.data?.error === "string"
             ? err.data.error
-            : "Approve failed"
+            : "Application is not yet approved by a Branch Manager."
       setError(msg)
     } finally {
       setApproving(false)
@@ -119,7 +142,7 @@ export default function DisbursementConfirm({ application, onBack, onComplete })
         </p>
         <h1 className="text-2xl font-semibold tracking-tight">Confirm disbursement</h1>
         <p className="text-sm text-muted-foreground">
-          Approve into M3 (creates the borrower + loan), then confirm disbursement
+          Disbursement is enabled once a Branch Manager has approved the application
         </p>
       </div>
 
@@ -185,9 +208,9 @@ export default function DisbursementConfirm({ application, onBack, onComplete })
 
           {!done && !approved ? (
             <div className="rounded-lg border border-border/60 bg-muted/20 p-4 text-sm text-muted-foreground">
-              Step 1 — <span className="font-medium text-foreground">Approve application</span>{" "}
-              writes this borrower into M3 (borrower list + loan pending disbursement). Then
-              confirm cash / transfer.
+              <span className="font-medium text-foreground">Awaiting Branch Manager approval</span>{" "}
+              — submit the application if not yet submitted, then check approval status once a
+              Branch Manager approves it.
             </div>
           ) : null}
 
@@ -234,16 +257,29 @@ export default function DisbursementConfirm({ application, onBack, onComplete })
               Go to dashboard
             </Button>
           ) : !approved ? (
-            <Button
-              type="button"
-              size="lg"
-              className="cursor-pointer"
-              disabled={approving}
-              onClick={handleApprove}
-            >
-              {approving ? <Loader2 className="animate-spin" /> : <ShieldCheck />}
-              Approve application
-            </Button>
+            <>
+              <Button
+                type="button"
+                size="lg"
+                variant="outline"
+                className="cursor-pointer"
+                disabled={approving}
+                onClick={handleSubmitForApproval}
+              >
+                {approving ? <Loader2 className="animate-spin" /> : null}
+                Submit for approval
+              </Button>
+              <Button
+                type="button"
+                size="lg"
+                className="cursor-pointer"
+                disabled={approving}
+                onClick={handleCheckApproval}
+              >
+                {approving ? <Loader2 className="animate-spin" /> : <ShieldCheck />}
+                Check approval status
+              </Button>
+            </>
           ) : (
             <Button
               type="button"

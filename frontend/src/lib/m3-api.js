@@ -248,13 +248,32 @@ export async function syncOfflineCollections() {
   const queue = getOfflineCollections()
   if (queue.length === 0) return { synced: 0, failed: 0, results: [] }
 
-  const results = await request("/collections/sync", {
+  const rawResults = await request("/collections/sync", {
     method: "POST",
     body: JSON.stringify({ entries: queue }),
   })
+  const results = Array.isArray(rawResults) ? rawResults : []
 
-  localStorage.removeItem(OFFLINE_COLLECTIONS_KEY)
-  return results
+  // Only remove entries the server confirmed as created or already synced (duplicate).
+  // Retain failed entries so they can be retried without data loss.
+  const succeededIds = new Set(
+    results
+      .filter((r) => r && (r.status === "created" || r.status === "duplicate"))
+      .map((r) => r.localId)
+  )
+  const remaining = queue.filter((item) => !succeededIds.has(item.localId))
+
+  if (remaining.length === 0) {
+    localStorage.removeItem(OFFLINE_COLLECTIONS_KEY)
+  } else {
+    localStorage.setItem(OFFLINE_COLLECTIONS_KEY, JSON.stringify(remaining))
+  }
+
+  return {
+    synced: succeededIds.size,
+    failed: remaining.length,
+    results,
+  }
 }
 
 // ── PAR & EWS ────────────────────────────────────────────────────────────────

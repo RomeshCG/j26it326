@@ -1,5 +1,6 @@
+
 import { useState } from "react"
-import { Loader2, ShieldCheck, Activity } from "lucide-react"
+import { Loader2, ShieldCheck } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -30,17 +31,6 @@ function scoreBand(score) {
   if (score >= 75) return { label: "Low risk", variant: "secondary" }
   if (score >= 55) return { label: "Moderate risk", variant: "outline" }
   return { label: "High risk", variant: "destructive" }
-}
-
-function computeMockC1Score(form) {
-  let score = 72
-  const amount = Number(form.amount) || 0
-  if (amount > 150000) score -= 8
-  if (amount < 50000) score += 4
-  if (form.existingLoans === "yes") score -= 10
-  if (form.groupMember === "yes") score += 6
-  if (form.income && Number(form.income) > Number(form.amount) * 0.4) score += 5
-  return Math.max(18, Math.min(96, score))
 }
 
 export default function LoanApplicationForm({ onProceedToDisbursement }) {
@@ -103,25 +93,42 @@ export default function LoanApplicationForm({ onProceedToDisbursement }) {
         gender: "female",
       })
 
-      const rawScore = res?.score ?? (100 - (res?.risk_pct ?? 30))
+      const payload = res?.data ?? res
+      if (payload?.available === false || (payload?.score == null && payload?.risk_pct == null)) {
+        setRisk({
+          unavailable: true,
+          score: null,
+          label: "SCORE UNAVAILABLE",
+          variant: "outline",
+          source: "M1 Credit Risk Service Offline",
+          message: "Score unavailable — the M1 credit risk service could not be reached.",
+          factors: [],
+        })
+        return
+      }
+
+      const rawScore = payload?.score ?? (100 - payload.risk_pct)
       const score = Math.max(1, Math.min(99, Math.round(rawScore)))
       const band = scoreBand(score)
-      const topFactors = res?.explanation?.top_factors || []
+      const topFactors = payload?.explanation?.top_factors || []
 
       setRisk({
+        unavailable: false,
         score,
-        label: res?.risk_band ? `${res.risk_band.toUpperCase()} RISK` : band.label,
+        label: payload?.risk_band ? `${payload.risk_band.toUpperCase()} RISK` : band.label,
         variant: band.variant,
-        source: res?.source === "m1_live" ? "M1 Live ML Model (API Contract)" : "Fallback estimate – M1 service offline",
+        source: "M1 Live ML Model (API Contract)",
         factors: topFactors,
       })
     } catch (err) {
-      console.warn("M3->M1 live call failed, using local rule:", err)
-      const score = computeMockC1Score(form)
+      console.warn("M3->M1 live call failed:", err)
       setRisk({
-        score,
-        ...scoreBand(score),
-        source: "M1 Scoring Rule (Offline Mode)",
+        unavailable: true,
+        score: null,
+        label: "SCORE UNAVAILABLE",
+        variant: "outline",
+        source: "M1 Credit Risk Service Offline",
+        message: "Score unavailable — the M1 credit risk service could not be reached.",
         factors: [],
       })
     } finally {
@@ -341,13 +348,21 @@ export default function LoanApplicationForm({ onProceedToDisbursement }) {
                 </div>
                 <Badge variant={risk.variant}>{risk.label}</Badge>
               </div>
-              <p className="mt-2 text-3xl font-semibold tabular-nums">{risk.score} <span className="text-sm font-normal text-muted-foreground">/ 100</span></p>
-              <div className="relative h-2 overflow-hidden rounded-full bg-background">
-                <div
-                  className="h-full rounded-full bg-primary"
-                  style={{ width: `${risk.score}%` }}
-                />
-              </div>
+              {risk.unavailable ? (
+                <p className="mt-2 text-sm text-muted-foreground">
+                  {risk.message || "Score unavailable — M1 credit risk service is offline."}
+                </p>
+              ) : (
+                <>
+                  <p className="mt-2 text-3xl font-semibold tabular-nums">{risk.score} <span className="text-sm font-normal text-muted-foreground">/ 100</span></p>
+                  <div className="relative h-2 overflow-hidden rounded-full bg-background">
+                    <div
+                      className="h-full rounded-full bg-primary"
+                      style={{ width: `${risk.score}%` }}
+                    />
+                  </div>
+                </>
+              )}
 
               {risk.factors && risk.factors.length > 0 && (
                 <div className="pt-2 border-t border-border/40 text-xs space-y-1.5">

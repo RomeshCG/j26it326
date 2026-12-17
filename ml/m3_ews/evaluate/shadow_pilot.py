@@ -59,8 +59,11 @@ def main():
     df["ews_score"] = probs
     df["ews_flagged"] = (probs >= threshold).astype(int)
 
-    # Conventional PAR30 benchmark: only flags loans after arrears reach 30+ days
-    df["par30_flagged"] = ((df["avg_days_late_3m"] >= 18) | (df["days_since_last_payment"] >= 30)).astype(int)
+    # True DPD baseline when available: flags loans with >= 30 days past due
+    if "dpd" in df.columns:
+        df["par30_flagged"] = (df["dpd"] >= 30).astype(int)
+    else:
+        df["par30_flagged"] = ((df["avg_days_late_3m"] >= 18) | (df["days_since_last_payment"] >= 30)).astype(int)
     df["actual_default"] = df["distress_label"]
 
     # Comparative analysis
@@ -100,7 +103,7 @@ def main():
     print(f"  EWS Detection Sensitivity: {results['ews_detection_rate']:.1%}")
     print(f"  PAR30 Benchmark Rate     : {results['par30_detection_rate']:.1%}")
     print(f"  Early Advance Detections : {early_rescues} loans")
-    print(f"  Average Advance Lead Time: ~{avg_lead_time_days} days")
+    print(f"  Average Advance Lead Time: {avg_lead_time_days}")
     print(f"  Principal at Risk Flagged: LKR {principal_at_risk_flagged:,.2f}")
     print(f"\n[M3 Shadow Pilot] Results saved to {out_file}")
 
